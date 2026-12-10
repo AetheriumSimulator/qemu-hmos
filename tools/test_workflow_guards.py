@@ -86,9 +86,13 @@ class WorkflowGuardTests(unittest.TestCase):
         self.assertEqual(self.complete['permissions'], {'contents': 'read'})
         self.assertEqual(self.job['needs'], 'publication-review')
         uses = [s['uses'] for s in self.job['steps'] if 'uses' in s]
-        self.assertEqual(uses, ['actions/checkout@v4', './.github/actions/validate-so',
-                               './.github/actions/validate-uefi', './.github/actions/validate-hap',
-                               'actions/upload-artifact@v4'])
+        self.assertEqual(uses, [
+            'actions/checkout@11d5960a326750d5838078e36cf38b85af677262',
+            './.github/actions/validate-so',
+            './.github/actions/validate-uefi',
+            './.github/actions/validate-hap',
+            'actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02',
+        ])
         self.assertEqual(self.job['steps'][0]['with']['persist-credentials'], 'false')
         for workflow in self.workflows.values():
             self.assertNotIn('secrets:', yaml.dump(workflow))
@@ -247,6 +251,99 @@ class WorkflowGuardTests(unittest.TestCase):
             for step in job.get('steps', []):
                 if 'run' in step:
                     subprocess.run(['bash', '-n'], input=step['run'], text=True, check=True)
+
+    def test_external_actions_are_pinned_to_commit_shas(self):
+        sha_pattern = re.compile(r'^[^@]+@[0-9a-f]{40}$')
+        external_uses = []
+        for wf_name, workflow in self.workflows.items():
+            for job_name, job in workflow.get('jobs', {}).items():
+                if 'uses' in job and not job['uses'].startswith('./'):
+                    external_uses.append((f'{wf_name}:{job_name}', job['uses']))
+                for step in job.get('steps', []):
+                    use = step.get('uses', '')
+                    if use and not use.startswith('./'):
+                        external_uses.append((f'{wf_name}:{job_name}', use))
+        for action_name, action in self.actions.items():
+            for step in action['runs'].get('steps', []):
+                use = step.get('uses', '')
+                if use and not use.startswith('./'):
+                    external_uses.append((f'action:{action_name}', use))
+        self.assertGreater(len(external_uses), 0)
+        for location, use in external_uses:
+            with self.subTest(location=location, uses=use):
+                self.assertRegex(use, sha_pattern)
+
+    def test_pip_installs_use_hash_locked_requirements(self):
+        run_blocks = []
+        for wf_name, workflow in self.workflows.items():
+            for job_name, job in workflow.get('jobs', {}).items():
+                for step in job.get('steps', []):
+                    if 'run' in step:
+                        run_blocks.append((f'{wf_name}:{job_name}', step['run']))
+        for action_name, action in self.actions.items():
+            for step in action['runs'].get('steps', []):
+                if 'run' in step:
+                    run_blocks.append((f'action:{action_name}', step['run']))
+
+        pip_commands = []
+        for location, script in run_blocks:
+            for line in script.splitlines():
+                stripped = line.strip()
+                if not stripped or stripped.startswith('#'):
+                    continue
+                if re.search(r'\bpip\s+install\b', stripped):
+                    pip_commands.append((location, stripped))
+
+        self.assertGreaterEqual(len(pip_commands), 3)
+        for location, cmd in pip_commands:
+            with self.subTest(location=location, cmd=cmd):
+                self.assertNotIn('--upgrade pip', cmd)
+                self.assertIn('--require-hashes', cmd)
+                match = re.search(r'-r\s+(\S+)', cmd)
+                self.assertIsNotNone(match, f'Expected -r <lockfile> in: {cmd}')
+                lockfile = ROOT / match.group(1)
+                self.assertTrue(lockfile.is_file(), f'Missing lockfile: {lockfile}')
+                content = lockfile.read_text(encoding='utf-8')
+                self.assertRegex(content, r'--hash=sha256:[0-9a-f]{64}')
+
+    def test_sdk_downloads_verify_sha256_before_extraction(self):
+        hap_step = next(
+            s for s in self.actions['validate-hap']['runs']['steps']
+            if s.get('name') == 'Download HarmonyOS command-line tools'
+        )
+        hap_run = hap_step['run']
+        self.assertRegex(hap_run, r"asset_sha256='[0-9a-f]{64}'")
+        hap_curl = re.search(r'(?m)^\s*curl\b', hap_run)
+        hap_sha = re.search(r'sha256sum -c', hap_run)
+        hap_unzip = re.search(r'(?m)^\s*unzip\b', hap_run)
+        self.assertIsNotNone(hap_curl)
+        self.assertIsNotNone(hap_sha)
+        self.assertIsNotNone(hap_unzip)
+        self.assertLess(hap_curl.start(), hap_sha.start())
+        self.assertLess(hap_sha.start(), hap_unzip.start())
+
+        so_step = next(
+            s for s in self.actions['validate-so']['runs']['steps']
+            if s.get('name') == 'Download and setup HarmonyOS SDK'
+        )
+        so_run = so_step['run']
+        self.assertIn('set -euo pipefail', so_run)
+        self.assertNotIn('SDK_URLS=(', so_run)
+        self.assertRegex(so_run, r'SDK_SHA256="[0-9a-f]{64}"')
+        self.assertRegex(so_run, r'NATIVE_ZIP_SHA256="[0-9a-f]{64}"')
+        so_curl = re.search(r'(?m)^\s*curl\b', so_run)
+        so_outer_sha = re.search(r'sha256sum -c', so_run)
+        so_tar = re.search(r'(?m)^\s*tar\s+-xzf\s+harmonyos-sdk\.tar\.gz\b', so_run)
+        self.assertIsNotNone(so_curl)
+        self.assertIsNotNone(so_outer_sha)
+        self.assertIsNotNone(so_tar)
+        so_nested_sha = re.search(r'sha256sum -c', so_run[so_tar.end():])
+        so_unzip = re.search(r'(?m)^\s*unzip\b', so_run)
+        self.assertIsNotNone(so_nested_sha)
+        self.assertIsNotNone(so_unzip)
+        self.assertLess(so_curl.start(), so_outer_sha.start())
+        self.assertLess(so_outer_sha.start(), so_tar.start())
+        self.assertLess(so_tar.end() + so_nested_sha.start(), so_unzip.start())
 
 
 if __name__ == '__main__':
