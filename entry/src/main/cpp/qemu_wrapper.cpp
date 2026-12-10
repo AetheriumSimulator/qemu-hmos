@@ -1,4 +1,5 @@
 #include "qemu_wrapper.h"
+#include "vm_name_validation.h"
 #include <cstring>
 #include <cstdlib>
 #include <string>
@@ -72,16 +73,7 @@ static int qemu_vm_stop_locked(qemu_vm_handle_t handle);
 // names can come from the UI, so concatenating them into a shell command would
 // otherwise allow whitespace and shell metacharacters to alter the command.
 static std::string shell_quote(const std::string& value) {
-    std::string quoted = "'";
-    for (char c : value) {
-        if (c == '\'') {
-            quoted += "'\\''";
-        } else {
-            quoted += c;
-        }
-    }
-    quoted += "'";
-    return quoted;
+    return aether::ShellQuote(value);
 }
 
 // HMP snapshot names are parsed as commands, so JSON escaping alone is not
@@ -103,26 +95,7 @@ static bool supported_dlopen_arch(const char* arch) {
 }
 
 static std::string json_escape(const std::string& value) {
-    std::string escaped;
-    escaped.reserve(value.size() + 2);
-    for (unsigned char c : value) {
-        switch (c) {
-            case '\\': escaped += "\\\\"; break;
-            case '"': escaped += "\\\""; break;
-            case '\n': escaped += "\\n"; break;
-            case '\r': escaped += "\\r"; break;
-            case '\t': escaped += "\\t"; break;
-            default:
-                if (c < 0x20) {
-                    char buf[7];
-                    snprintf(buf, sizeof(buf), "\\u%04x", c);
-                    escaped += buf;
-                } else {
-                    escaped += static_cast<char>(c);
-                }
-        }
-    }
-    return escaped;
+    return aether::JsonEscape(value);
 }
 
 // ============================================================================
@@ -697,6 +670,10 @@ const char* qemu_get_jit_permission_info(int is_release_build) {
 static std::string build_qemu_command(const qemu_vm_config_t* config) {
     std::string cmd = get_qemu_binary(config);
     std::string vm_name = config->name ? config->name : "vm";
+    if (!aether::IsValidVmName(vm_name)) {
+        std::cerr << "[QEMU] Rejected invalid VM name in build_qemu_command" << std::endl;
+        return "";
+    }
     
     // 基本配置
     cmd += " -name " + vm_name;
@@ -792,18 +769,22 @@ static std::string build_qemu_command(const qemu_vm_config_t* config) {
     }
     
     // ============================================================
-    // 显示配置 - 默认开启 VNC
+    // 显示配置 - 默认开启 VNC（仅绑定本地回环）
     // ============================================================
     int vnc_display = config->vnc_port > 0 ? config->vnc_port : 0;  // display :0 = port 5900
-    cmd += " -vnc :" + std::to_string(vnc_display) + ",share=allow-exclusive";
+    cmd += " -vnc " + aether::FormatLoopbackVncDisplay(vnc_display, "share=allow-exclusive");
     
-    std::cerr << "[QEMU] VNC enabled on display :" << vnc_display 
+    std::cerr << "[QEMU] VNC enabled on 127.0.0.1:" << vnc_display 
               << " (port " << (5900 + vnc_display) << ")" << std::endl;
     
     // ============================================================
     // Monitor 配置 - 用于运行时控制
     // ============================================================
     std::string monitor_socket = "/tmp/qemu-monitor-" + vm_name + ".sock";
+    if (!aether::IsPathContainedInBase("/tmp", monitor_socket)) {
+        std::cerr << "[QEMU] Failed to build contained monitor socket path" << std::endl;
+        return "";
+    }
     cmd += " -monitor unix:" + monitor_socket + ",server,nowait";
     
     // 注册 Monitor socket
@@ -829,7 +810,11 @@ static std::string build_qemu_command(const qemu_vm_config_t* config) {
     cmd += " -usb -device usb-tablet";     // USB 平板设备，改善鼠标体验
     
     // 日志输出
-    std::string log_path = "/data/storage/el2/base/files/qemu/logs/" + vm_name + ".log";
+    std::string log_path;
+    if (!aether::BuildContainedPath("/data/storage/el2/base/files/qemu/logs", vm_name, ".log", log_path)) {
+        std::cerr << "[QEMU] Failed to build contained log path" << std::endl;
+        return "";
+    }
     cmd += " -D " + log_path;
     qemu_register_log_file(vm_name.c_str(), log_path.c_str());
     
@@ -1042,12 +1027,21 @@ int qemu_vm_start(qemu_vm_handle_t handle) {
         return -3; // 库加载失败
     }
     
-    // 设置日志文件
+    // 设置日志文件与 Monitor socket 路径（严格校验 VM 名称与目录隔离）
     std::string vm_name = instance->config.name ? instance->config.name : "default";
-    instance->log_file = "/data/storage/el2/base/files/qemu/logs/" + vm_name + ".log";
-    
-    // 设置 Monitor socket 路径
+    if (!aether::IsValidVmName(vm_name)) {
+        std::cerr << "[QEMU] Cannot start VM: invalid VM name" << std::endl;
+        return -1;
+    }
+    if (!aether::BuildContainedPath("/data/storage/el2/base/files/qemu/logs", vm_name, ".log", instance->log_file)) {
+        std::cerr << "[QEMU] Cannot start VM: invalid log path" << std::endl;
+        return -1;
+    }
     instance->monitor_socket_path = "/data/storage/el2/base/files/qemu/monitor-" + vm_name + ".sock";
+    if (!aether::IsPathContainedInBase("/data/storage/el2/base/files/qemu", instance->monitor_socket_path)) {
+        std::cerr << "[QEMU] Cannot start VM: invalid monitor socket path" << std::endl;
+        return -1;
+    }
     
     // 构建 QEMU 参数列表
     std::vector<std::string> args;
@@ -1098,15 +1092,18 @@ int qemu_vm_start(qemu_vm_handle_t handle) {
         args.push_back(instance->config.iso_path);
     }
     
-    // 网络（默认开启 user 模式 + hostfwd）
+    // 网络（默认开启 user 模式 + 仅绑定 127.0.0.1 的 hostfwd）
     args.push_back("-netdev");
-    args.push_back("user,id=net0,hostfwd=tcp::3390-:3389,hostfwd=tcp::5901-:5900,hostfwd=tcp::2222-:22");
+    args.push_back("user,id=net0," +
+                   aether::FormatLoopbackHostfwd(3390, 3389) + "," +
+                   aether::FormatLoopbackHostfwd(5901, 5900) + "," +
+                   aether::FormatLoopbackHostfwd(2222, 22));
     args.push_back("-device");
     args.push_back("virtio-net-pci,netdev=net0");
     
-    // VNC 显示
+    // VNC 显示（默认仅绑定本地回环）
     args.push_back("-vnc");
-    args.push_back(":1");
+    args.push_back(aether::FormatLoopbackVncDisplay(1));
     
     // QMP Monitor（用于暂停/恢复/快照）
     args.push_back("-qmp");
@@ -1461,13 +1458,12 @@ int qemu_setup_network(const char* vm_name, const char* mode, int host_port, int
 }
 
 int qemu_forward_port(const char* vm_name, int host_port, int guest_port) {
-    if (!vm_name || host_port <= 0 || guest_port <= 0) {
+    if (!aether::IsValidVmName(vm_name) || host_port <= 0 || guest_port <= 0) {
         return -1;
     }
     
-    // 通过 QEMU Monitor 添加端口转发
-    // 命令格式: hostfwd_add tcp::HOST_PORT-:GUEST_PORT
-    std::string cmd = "hostfwd_add tcp::" + std::to_string(host_port) + "-:" + std::to_string(guest_port);
+    // 通过 QEMU Monitor 添加端口转发（默认仅绑定 127.0.0.1）
+    std::string cmd = aether::FormatLoopbackHostfwdAdd(host_port, guest_port);
     std::string response = send_monitor_command(vm_name, cmd);
     
     if (response.empty()) {
@@ -1493,7 +1489,7 @@ int qemu_forward_port(const char* vm_name, int host_port, int guest_port) {
 // ============================================================================
 
 int qemu_start_vnc_server(const char* vm_name, int port) {
-    if (!vm_name || port <= 0) {
+    if (!aether::IsValidVmName(vm_name) || port <= 0) {
         return -1;
     }
     
@@ -1501,8 +1497,8 @@ int qemu_start_vnc_server(const char* vm_name, int port) {
     // 如果传入的是绝对端口（如 5901），转换为 display number
     int display_number = (port >= 5900) ? (port - 5900) : port;
     
-    // 通过 QEMU Monitor 修改 VNC 设置
-    std::string cmd = "change vnc :" + std::to_string(display_number);
+    // 通过 QEMU Monitor 修改 VNC 设置（默认仅绑定 127.0.0.1）
+    std::string cmd = aether::FormatMonitorChangeVnc(display_number);
     std::string response = send_monitor_command(vm_name, cmd);
     
     if (response.empty()) {
@@ -1795,27 +1791,30 @@ static const int MAX_LOG_LINES = 1000;
 
 // 注册 VM 日志文件
 void qemu_register_log_file(const char* vm_name, const char* log_path) {
-    if (vm_name && log_path) {
+    if (aether::IsValidVmName(vm_name) && log_path && *log_path) {
         g_vm_log_files[vm_name] = log_path;
         std::cerr << "[QEMU] Registered log file for VM " << vm_name << ": " << log_path << std::endl;
     }
 }
 
 int qemu_get_vm_logs(const char* vm_name, char** logs, int* line_count) {
-    if (!vm_name || !logs || !line_count) {
+    if (!logs || !line_count) {
         return -1;
     }
-    
     *line_count = 0;
+
+    if (!aether::IsValidVmName(vm_name)) {
+        std::cerr << "[QEMU] Rejected invalid VM name in qemu_get_vm_logs" << std::endl;
+        return -1;
+    }
     
     // 查找日志文件路径
     std::string log_path;
     auto it = g_vm_log_files.find(vm_name);
     if (it != g_vm_log_files.end()) {
         log_path = it->second;
-    } else {
-        // 尝试默认路径
-        log_path = "/data/storage/el2/base/files/qemu/logs/" + std::string(vm_name) + ".log";
+    } else if (!aether::BuildContainedPath("/data/storage/el2/base/files/qemu/logs", vm_name, ".log", log_path)) {
+        return -1;
     }
     
     // 读取日志文件
@@ -1845,7 +1844,8 @@ int qemu_get_vm_logs(const char* vm_name, char** logs, int* line_count) {
 }
 
 int qemu_clear_vm_logs(const char* vm_name) {
-    if (!vm_name) {
+    if (!aether::IsValidVmName(vm_name)) {
+        std::cerr << "[QEMU] Rejected invalid VM name in qemu_clear_vm_logs" << std::endl;
         return -1;
     }
     
@@ -1854,8 +1854,8 @@ int qemu_clear_vm_logs(const char* vm_name) {
     auto it = g_vm_log_files.find(vm_name);
     if (it != g_vm_log_files.end()) {
         log_path = it->second;
-    } else {
-        log_path = "/data/storage/el2/base/files/qemu/logs/" + std::string(vm_name) + ".log";
+    } else if (!aether::BuildContainedPath("/data/storage/el2/base/files/qemu/logs", vm_name, ".log", log_path)) {
+        return -1;
     }
     
     // 清空日志文件
@@ -1872,7 +1872,7 @@ int qemu_clear_vm_logs(const char* vm_name) {
 
 // 追加日志
 void qemu_append_log(const char* vm_name, const char* message) {
-    if (!vm_name || !message) {
+    if (!aether::IsValidVmName(vm_name) || !message) {
         return;
     }
     
@@ -1880,13 +1880,16 @@ void qemu_append_log(const char* vm_name, const char* message) {
     auto it = g_vm_log_files.find(vm_name);
     if (it != g_vm_log_files.end()) {
         log_path = it->second;
-    } else {
-        log_path = "/data/storage/el2/base/files/qemu/logs/" + std::string(vm_name) + ".log";
+    } else if (!aether::BuildContainedPath("/data/storage/el2/base/files/qemu/logs", vm_name, ".log", log_path)) {
+        return;
     }
     
     // 确保目录存在
-    std::string dir = log_path.substr(0, log_path.find_last_of('/'));
-    mkdir(dir.c_str(), 0755);
+    size_t slash_pos = log_path.find_last_of('/');
+    if (slash_pos != std::string::npos) {
+        std::string dir = log_path.substr(0, slash_pos);
+        aether::CreateDirectoriesRecursive(dir);
+    }
     
     // 追加日志
     std::ofstream file(log_path, std::ios::app);
@@ -1937,25 +1940,33 @@ static std::string g_secureboot_status_cache;
  * HarmonyOS 环境下使用 swtpm 模拟器
  */
 int qemu_setup_tpm(const char* vm_name, tpm_setup_result_t* result) {
-    if (!vm_name || !result) {
+    if (!result) {
+        return -1;
+    }
+    result->success = 0;
+    result->socket_path = nullptr;
+    result->state_dir = nullptr;
+    result->error_message = nullptr;
+
+    if (!aether::IsValidVmName(vm_name)) {
+        g_last_tpm_error = "无效的虚拟机名称";
+        result->error_message = g_last_tpm_error.c_str();
         return -1;
     }
     
     std::string name(vm_name);
     
-    // 创建 TPM 状态目录
-    std::string state_dir = "/data/storage/el1/bundle/vm_data/" + name + "/tpm";
+    // 创建 TPM 状态目录（严格目录隔离，不使用 system()）
+    std::string state_dir;
+    if (!aether::BuildContainedPath("/data/storage/el1/bundle/vm_data", name, "/tpm", state_dir)) {
+        g_last_tpm_error = "无效的 TPM 状态目录路径";
+        result->error_message = g_last_tpm_error.c_str();
+        return -1;
+    }
     std::string socket_path = state_dir + "/swtpm-sock";
     
-    // 创建目录
-    std::string mkdir_cmd = "mkdir -p " + state_dir;
-    int ret = system(mkdir_cmd.c_str());
-    
-    if (ret != 0) {
+    if (!aether::CreateDirectoriesRecursive(state_dir)) {
         g_last_tpm_error = "无法创建 TPM 状态目录";
-        result->success = 0;
-        result->socket_path = nullptr;
-        result->state_dir = nullptr;
         result->error_message = g_last_tpm_error.c_str();
         return -1;
     }
@@ -2026,30 +2037,49 @@ int qemu_is_tpm_available(const char* vm_name) {
  * 设置 UEFI 固件
  */
 int qemu_setup_uefi(const char* vm_name, uefi_setup_result_t* result) {
-    if (!vm_name || !result) {
+    if (!result) {
+        return -1;
+    }
+    result->success = 0;
+    result->code_path = nullptr;
+    result->vars_path = nullptr;
+    result->error_message = nullptr;
+
+    if (!aether::IsValidVmName(vm_name)) {
+        g_last_uefi_error = "无效的虚拟机名称";
+        result->error_message = g_last_uefi_error.c_str();
         return -1;
     }
     
     std::string name(vm_name);
     
-    // UEFI 变量文件路径（每个 VM 独立）
-    std::string vars_path = "/data/storage/el1/bundle/vm_data/" + name + "/OVMF_VARS.fd";
+    // UEFI 变量文件路径（每个 VM 独立，严格目录隔离，不使用 system()）
+    std::string vm_dir;
+    std::string vars_path;
+    if (!aether::BuildContainedPath("/data/storage/el1/bundle/vm_data", name, "", vm_dir) ||
+        !aether::BuildContainedPath("/data/storage/el1/bundle/vm_data", name, "/OVMF_VARS.fd", vars_path)) {
+        g_last_uefi_error = "无效的 UEFI 目录路径";
+        result->error_message = g_last_uefi_error.c_str();
+        return -1;
+    }
     
-    // 创建 VM 数据目录
-    std::string mkdir_cmd = "mkdir -p /data/storage/el1/bundle/vm_data/" + name;
-    system(mkdir_cmd.c_str());
+    if (!aether::CreateDirectoriesRecursive(vm_dir)) {
+        g_last_uefi_error = "无法创建 UEFI 变量目录";
+        result->error_message = g_last_uefi_error.c_str();
+        return -1;
+    }
     
-    // 检查变量文件是否存在，如果不存在则复制模板
+    // 检查变量文件是否存在，如果不存在则通过 POSIX API 复制模板或创建 1 MiB 零填充文件
     struct stat st;
     if (stat(vars_path.c_str(), &st) != 0) {
-        // 复制模板文件
-        std::string cp_cmd = "cp " + std::string(UEFI_VARS_TEMPLATE) + " " + vars_path;
-        int ret = system(cp_cmd.c_str());
-        
-        if (ret != 0) {
-            // 如果模板不存在，创建一个空文件
-            std::string touch_cmd = "dd if=/dev/zero of=" + vars_path + " bs=1M count=1";
-            system(touch_cmd.c_str());
+        bool initialized = aether::CopyFilePosix(UEFI_VARS_TEMPLATE, vars_path);
+        if (!initialized) {
+            initialized = aether::CreateZeroFilePosix(vars_path, 1024ULL * 1024ULL);
+        }
+        if (!initialized) {
+            g_last_uefi_error = "无法初始化 UEFI 变量文件";
+            result->error_message = g_last_uefi_error.c_str();
+            return -1;
         }
     }
     
@@ -2224,7 +2254,7 @@ int qemu_check_win11_compatibility(const char* vm_name, win11_compatibility_resu
  */
 const char* qemu_build_win11_args(const char* vm_name, int memory_mb, 
                                    const char* disk_path, const char* iso_path) {
-    if (!vm_name) {
+    if (!aether::IsValidVmName(vm_name)) {
         return "";
     }
     
@@ -2242,9 +2272,12 @@ const char* qemu_build_win11_args(const char* vm_name, int memory_mb,
     // UEFI 固件
     const char* uefi_code = qemu_get_uefi_code_path();
     auto vars_it = g_uefi_vars_paths.find(name);
-    std::string vars_path = (vars_it != g_uefi_vars_paths.end()) ? 
-        vars_it->second : 
-        "/data/storage/el1/bundle/vm_data/" + name + "/OVMF_VARS.fd";
+    std::string vars_path;
+    if (vars_it != g_uefi_vars_paths.end()) {
+        vars_path = vars_it->second;
+    } else if (!aether::BuildContainedPath("/data/storage/el1/bundle/vm_data", name, "/OVMF_VARS.fd", vars_path)) {
+        return "";
+    }
     
     args << "-drive if=pflash,format=raw,readonly=on,file=" << uefi_code << " ";
     args << "-drive if=pflash,format=raw,file=" << vars_path << " ";
@@ -2269,8 +2302,10 @@ const char* qemu_build_win11_args(const char* vm_name, int memory_mb,
     // 显示设备
     args << "-device virtio-gpu-pci ";
     
-    // 网络设备
-    args << "-netdev user,id=net0,hostfwd=tcp::3390-:3389,hostfwd=tcp::2222-:22 ";
+    // 网络设备（默认仅绑定 127.0.0.1）
+    args << "-netdev user,id=net0,"
+         << aether::FormatLoopbackHostfwd(3390, 3389) << ","
+         << aether::FormatLoopbackHostfwd(2222, 22) << " ";
     args << "-device virtio-net-pci,netdev=net0 ";
     
     // USB 控制器和输入设备
@@ -2288,8 +2323,8 @@ const char* qemu_build_win11_args(const char* vm_name, int memory_mb,
     // 性能优化
     args << "-rtc base=localtime ";
     
-    // VNC 显示
-    args << "-vnc :1 ";
+    // VNC 显示（默认仅绑定 127.0.0.1）
+    args << "-vnc " << aether::FormatLoopbackVncDisplay(1) << " ";
     g_win11_args_cache = args.str();
     return g_win11_args_cache.c_str();
 }

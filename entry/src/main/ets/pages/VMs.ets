@@ -109,7 +109,7 @@ struct VMsPage {
         memoryMB: config.memory,
         cpuCount: config.cpuCount,
         accel: qemu.kvmSupported() ? 'kvm' : 'tcg',
-        display: 'vnc=:1,websocket=5701',
+        display: 'vnc=127.0.0.1:1',
         nographic: false
       } as const;
       
@@ -177,7 +177,7 @@ struct VMsPage {
         memoryMB: mem,
         cpuCount: cpu,
         accel: qemu.kvmSupported() ? 'kvm' : 'tcg',
-        display: 'vnc=:1,websocket=5701',
+        display: 'vnc=127.0.0.1:1',
         nographic: false
       });
       if (success) {

@@ -404,8 +404,12 @@ struct Index {
       this.previewLoading = true
       this.previewError = ''
       
-      // 构建截图输出路径
-      const screenshotPath = `/data/storage/el2/base/haps/entry/files/vms/${selectedVm.name}/preview.ppm`
+      // 校验虚拟机名称并构建受控截图输出路径
+      if (!StoragePaths.isValidVmName(selectedVm.name)) {
+        this.previewError = '虚拟机名称无效'
+        return
+      }
+      const screenshotPath = `${StoragePaths.getVmDir(selectedVm.name)}/preview.ppm`
       
       // 调用 QMP screendump
       const success = await QemuVMManager.getInstance().takeScreenshot(selectedVm.name, screenshotPath)
@@ -1092,9 +1096,15 @@ struct Index {
       this.isLoading = true
       const newVM = new VMMeta()
       newVM.id = Date.now().toString()
-      const defaultName = `${this.wizardOS} VM`
+      const defaultName = `${this.wizardOS.replace(/[^A-Za-z0-9._-]/g, '-')}-VM`
       const rawName = this.wizardName ? this.wizardName.trim() : ''
-      newVM.name = rawName || defaultName
+      const finalName = rawName || defaultName
+      if (!StoragePaths.isValidVmName(finalName)) {
+        this.errorMessage = '虚拟机名称仅支持字母、数字、点、下划线和连字符（1-64字符），且不能包含 ".." 或路径分隔符'
+        this.isLoading = false
+        return
+      }
+      newVM.name = finalName
       newVM.osType = this.wizardOS
       newVM.config.name = newVM.name
       newVM.config.osType = this.wizardOS
@@ -1145,9 +1155,15 @@ struct Index {
       this.isLoading = true
       const newVM = new VMMeta()
       newVM.id = Date.now().toString()
-      newVM.name = result.name
+      const trimmedName = result.name ? result.name.trim() : ''
+      if (!StoragePaths.isValidVmName(trimmedName)) {
+        this.errorMessage = '虚拟机名称仅支持字母、数字、点、下划线和连字符（1-64字符），且不能包含 ".." 或路径分隔符'
+        this.isLoading = false
+        return
+      }
+      newVM.name = trimmedName
       newVM.osType = result.osType
-      newVM.config.name = result.name
+      newVM.config.name = trimmedName
       newVM.config.osType = result.osType
       newVM.config.archType = result.archType
       newVM.config.diskSizeGB = result.noDisk ? 0 : result.diskSizeGB
@@ -1302,8 +1318,8 @@ struct Index {
       switch (bootMode) {
         case 'standard':
         case 'install':
-          // 普通启动/安装：原生 VNC（RFB）
-          displayMode = `vnc=0.0.0.0:${vncDisplay}`
+          // 普通启动/安装：原生 VNC（RFB，默认仅绑定本地回环 127.0.0.1）
+          displayMode = `vnc=127.0.0.1:${vncDisplay}`
           nographic = false
           break
         case 'debug':
@@ -1453,7 +1469,11 @@ struct Index {
     try {
       this.isLoading = true
 
-      // 删除磁盘等文件（内部目录）
+      // 删除磁盘等文件（内部目录，校验名称防止路径穿越）
+      if (!StoragePaths.isValidVmName(vm.name)) {
+        this.errorMessage = '删除失败: 虚拟机名称无效'
+        return
+      }
       const vmDir = StoragePaths.getVmDir(vm.name)
       const files = ['disk.qcow2', 'qemu.log', 'vm_config.json', 'vm_status.txt', 'vmPerfence.json']
       for (const f of files) {

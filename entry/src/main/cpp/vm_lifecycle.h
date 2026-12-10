@@ -1,5 +1,6 @@
 #pragma once
 
+#include "vm_name_validation.h"
 #include <cstdint>
 #include <mutex>
 #include <string>

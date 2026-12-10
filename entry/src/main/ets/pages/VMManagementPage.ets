@@ -4,6 +4,7 @@ import { EmptyState } from '../components/EmptyState'
 import promptAction from '@ohos.promptAction'
 import router from '@ohos.router'
 import qemu from 'qemu_hmos'
+import { StoragePaths } from '../utils/StoragePaths'
 
 /**
  * 虚拟机概览信息组件
@@ -318,11 +319,16 @@ struct VMCreateDialog {
           .borderRadius(8)
           .margin({ left: 16 })
           .onClick(() => {
-            if (this.vmName.trim().length === 0) {
+            const trimmedName = this.vmName.trim()
+            if (trimmedName.length === 0) {
               promptAction.showToast({ message: '请输入虚拟机名称' })
               return
             }
-            this.onConfirm(this.vmName, this.selectedOS, this.memory, this.diskSize)
+            if (!StoragePaths.isValidVmName(trimmedName)) {
+              promptAction.showToast({ message: '虚拟机名称仅支持字母、数字、点、下划线和连字符（1-64字符），且不能包含 ".." 或路径分隔符' })
+              return
+            }
+            this.onConfirm(trimmedName, this.selectedOS, this.memory, this.diskSize)
             this.controller.close()
           })
       }
@@ -361,6 +367,10 @@ export struct VMManagementPage {
    * 创建新虚拟机
    */
   private async createVM(name: string, os: string, memory: number, disk: number): Promise<void> {
+    if (!StoragePaths.isValidVmName(name)) {
+      promptAction.showToast({ message: '无效的虚拟机名称' })
+      return
+    }
     this.isLoading = true
 
     try {

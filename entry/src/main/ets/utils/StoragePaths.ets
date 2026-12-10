@@ -85,6 +85,32 @@ interface StorageErrorDetails {
 }
 
 export class StoragePaths {
+  // 严格 VM 名称白名单：仅允许 [A-Za-z0-9._-]（1~64 字符），拒绝 . / .. / 路径分隔符 / 控制字符
+  static readonly VM_NAME_REGEX: RegExp = /^[A-Za-z0-9._-]{1,64}$/
+
+  /**
+   * 校验 VM 名称是否安全，防止路径穿越和命令注入
+   */
+  static isValidVmName(vmName: string): boolean {
+    if (typeof vmName !== 'string' || vmName.length === 0 || vmName.length > 64) {
+      return false
+    }
+    if (vmName === '.' || vmName === '..' || vmName.includes('..')) {
+      return false
+    }
+    return StoragePaths.VM_NAME_REGEX.test(vmName)
+  }
+
+  /**
+   * 断言 VM 名称合法，非法时直接抛出错误（fail-closed）
+   */
+  static assertValidVmName(vmName: string): string {
+    if (!StoragePaths.isValidVmName(vmName)) {
+      throw new Error('无效的虚拟机名称：仅支持字母、数字、点、下划线和连字符（1-64字符），且不能包含 ".." 或路径分隔符')
+    }
+    return vmName
+  }
+
   // 内部沙箱基础路径（不暴露给文件管理）
   static readonly INTERNAL_BASE = '/data/storage/el2/base/haps/entry/files'
   
@@ -117,7 +143,8 @@ export class StoragePaths {
    * 获取指定 VM 的目录路径
    */
   static getVmDir(vmName: string): string {
-    return `${StoragePaths.VMS_DIR}/${vmName}`
+    const safeName = StoragePaths.assertValidVmName(vmName)
+    return `${StoragePaths.VMS_DIR}/${safeName}`
   }
   
   /**
@@ -152,7 +179,8 @@ export class StoragePaths {
    * 获取指定 VM 的共享目录路径（文件管理可见）
    */
   static getVmSharedDir(vmName: string): string {
-    return `${StoragePaths.SHARED_VM_DISKS}/${vmName}`
+    const safeName = StoragePaths.assertValidVmName(vmName)
+    return `${StoragePaths.SHARED_VM_DISKS}/${safeName}`
   }
   
   /**
@@ -555,6 +583,10 @@ export class StoragePaths {
    * 返回带稳定阶段码的结果，供 UI 显示可操作的错误信息。
    */
   static async exportVmLog(context: common.Context, vmName: string): Promise<VmLogExportResult> {
+    if (!StoragePaths.isValidVmName(vmName)) {
+      hilog.error(0x0000, 'STORAGE', '导出日志拒绝非法虚拟机名称')
+      return StoragePaths.exportFailure('source_missing', '虚拟机名称无效，无法导出日志')
+    }
     const src = StoragePaths.getVmLogPath(vmName)
     try {
       await fs.access(src)
@@ -637,6 +669,11 @@ export class StoragePaths {
       hasLog: false,
       diskSize: 0
     }
+
+    if (!StoragePaths.isValidVmName(vmName)) {
+      hilog.error(0x0000, 'STORAGE', '检查完整性拒绝非法虚拟机名称')
+      return result
+    }
     
     try {
       const vmDir = StoragePaths.getVmDir(vmName)
@@ -674,6 +711,10 @@ export class StoragePaths {
    * 删除 VM 的所有文件（包括磁盘、配置、日志）
    */
   static async deleteVmFiles(vmName: string): Promise<boolean> {
+    if (!StoragePaths.isValidVmName(vmName)) {
+      hilog.error(0x0000, 'STORAGE', '删除 VM 文件拒绝非法虚拟机名称')
+      return false
+    }
     try {
       const vmDir = StoragePaths.getVmDir(vmName)
       const sharedDir = StoragePaths.getVmSharedDir(vmName)

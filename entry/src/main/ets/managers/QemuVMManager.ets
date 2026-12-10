@@ -16,6 +16,7 @@ interface NativeVmConfig {
   cpuCount: number
   accel: string
   display: string
+  allowExternalVnc?: boolean
   nographic: boolean
   efiFirmware: string
   sharedDir: string
@@ -105,6 +106,7 @@ export interface VMConfig {
   cpuCount?: number
   accelMode?: string
   displayMode?: string
+  allowExternalVnc?: boolean
   nographic?: boolean
   efiFirmware?: string
   sharedDir?: string
@@ -389,7 +391,7 @@ export class QemuVMManager {
         const mem = vmConfig.memoryMB ?? vmConfig.memory ?? 2048
         const disk = vmConfig.diskSizeGB ?? 32
         const accel = native.kvmSupported?.() ? 'kvm' : 'tcg'
-        const display = vmConfig.displayMode ?? 'vnc=0.0.0.0:1,websocket=5701'
+        const display = vmConfig.displayMode ?? 'vnc=127.0.0.1:1'
 
         try {
           const nativeConfig: NativeVmConfig = {
@@ -402,6 +404,7 @@ export class QemuVMManager {
             cpuCount: cpu > 0 ? cpu : 2,
             accel: vmConfig.accelMode ?? accel,
             display: display,
+            allowExternalVnc: vmConfig.allowExternalVnc ?? false,
             nographic: vmConfig.nographic ?? false,
             efiFirmware: vmConfig.efiFirmware ?? '',
             sharedDir: vmConfig.sharedDir ?? '',

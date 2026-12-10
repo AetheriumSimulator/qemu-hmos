@@ -1,6 +1,8 @@
 #include "ohaudio_args.h"
 #include "microphone_session.h"
 #include "vm_lifecycle.h"
+#include "vm_name_validation.h"
+#include "vnc_framebuffer_validation.h"
 #include <exception>
 #include <memory>
 #include "napi_compat.h"
@@ -16,6 +18,8 @@
 #include <unistd.h>
 #include <errno.h>
 #include <poll.h>
+#include <spawn.h>
+#include <sys/wait.h>
 #include <fstream>
 #include <sstream>
 #include <setjmp.h>
@@ -27,6 +31,8 @@
 #include <sys/types.h>
 #include <dlfcn.h>
 #include <cstdio>
+
+extern char** environ;
 
 #if defined(__OHOS__)
 #include <hilog/log.h>
@@ -502,6 +508,7 @@ struct VMConfig {
     std::string logPath;
     std::string accel;
     std::string display;
+    bool allowExternalVnc;       // 显式开启非回环 VNC 监听（需同时启用认证）
     bool nographic;
     std::string vmDir;
     std::string sharedDir;       // 共享目录路径（virtio-9p）
@@ -995,15 +1002,21 @@ static napi_value ProbeQemuDevices(napi_env env, napi_callback_info info) {
     }
     
     std::string vmName;
-    if (!NapiGetStringUtf8(env, args[0], vmName)) {
+    if (!NapiGetStringUtf8(env, args[0], vmName) || !aether::IsValidVmName(vmName)) {
         napi_value msg;
         napi_create_string_utf8(env, "无效的虚拟机名称", NAPI_AUTO_LENGTH, &msg);
         napi_set_named_property(env, result, "error", msg);
         return result;
     }
     
-    // 构建 QMP socket 路径
-    std::string qmpSocketPath = "/data/storage/el2/base/haps/entry/files/vms/" + vmName + "/qmp.sock";
+    // 构建 QMP socket 路径（严格目录隔离）
+    std::string qmpSocketPath;
+    if (!aether::BuildContainedPath(aether::kVmStorageBaseDir, vmName, "/qmp.sock", qmpSocketPath)) {
+        napi_value msg;
+        napi_create_string_utf8(env, "无效的 QMP socket 路径", NAPI_AUTO_LENGTH, &msg);
+        napi_set_named_property(env, result, "error", msg);
+        return result;
+    }
     
     // 检查 QMP socket 是否存在
     struct stat st;
@@ -1275,9 +1288,9 @@ static VMConfig ParseVMConfig(napi_env env, napi_value config, bool &ok) {
     
     OH_LOG_Print(LOG_APP, LOG_ERROR, LOG_DOMAIN, "QEMU_PARSE", ">>> 获取 name 属性成功，准备读取字符串 <<<");
     
-    if (!NapiGetStringUtf8(env, nameValue, vmConfig.name)) {
-        OH_LOG_Print(LOG_APP, LOG_ERROR, LOG_DOMAIN, "QEMU_PARSE", ">>> 读取 name 字符串失败 <<<");
-        HilogPrint("QEMU: ParseVMConfig failed - cannot get name string");
+    if (!NapiGetStringUtf8(env, nameValue, vmConfig.name) || !aether::IsValidVmName(vmConfig.name)) {
+        OH_LOG_Print(LOG_APP, LOG_ERROR, LOG_DOMAIN, "QEMU_PARSE", ">>> 读取或校验 name 字符串失败 <<<");
+        HilogPrint("QEMU: ParseVMConfig failed - invalid VM name");
         return vmConfig;
     }
     
@@ -1388,7 +1401,17 @@ static VMConfig ParseVMConfig(napi_env env, napi_value config, bool &ok) {
             vmConfig.display = display;
         }
     } else {
-        vmConfig.display = "vnc=:1"; // 默认VNC显示
+        vmConfig.display = "vnc=127.0.0.1:1"; // 默认本地回环 VNC 显示
+    }
+
+    // 获取显式外部 VNC 监听 opt-in 标志（默认 false）
+    vmConfig.allowExternalVnc = false;
+    napi_value allowExternalVncValue;
+    if (napi_get_named_property(env, config, "allowExternalVnc", &allowExternalVncValue) == napi_ok) {
+        bool allowExt = false;
+        if (napi_get_value_bool(env, allowExternalVncValue, &allowExt) == napi_ok) {
+            vmConfig.allowExternalVnc = allowExt;
+        }
     }
     
     // 获取无图形模式标志
@@ -1488,12 +1511,16 @@ static VMConfig ParseVMConfig(napi_env env, napi_value config, bool &ok) {
         }
     }
     
-    // 生成磁盘和日志路径
-    vmConfig.vmDir = "/data/storage/el2/base/haps/entry/files/vms/" + vmConfig.name;
-    vmConfig.diskPath = vmConfig.vmDir + "/disk.qcow2";
-    vmConfig.logPath = vmConfig.vmDir + "/qemu.log";
+    // 生成磁盘和日志路径（严格校验目录隔离）
+    if (!aether::BuildContainedPath(aether::kVmStorageBaseDir, vmConfig.name, "", vmConfig.vmDir) ||
+        !aether::BuildContainedPath(aether::kVmStorageBaseDir, vmConfig.name, "/disk.qcow2", vmConfig.diskPath) ||
+        !aether::BuildContainedPath(aether::kVmStorageBaseDir, vmConfig.name, "/qemu.log", vmConfig.logPath)) {
+        HilogPrint("QEMU: ParseVMConfig failed - VM path containment check failed");
+        ok = false;
+        return vmConfig;
+    }
     
-    ok = !vmConfig.name.empty();
+    ok = true;
     return vmConfig;
 }
 
@@ -1600,7 +1627,10 @@ static bool CopyFileTruncate(const std::string& src, const std::string& dst)
 // 创建VM工作目录
 static bool CreateVMDirectory(const std::string& vmName) {
     try {
-        std::string vmDir = "/data/storage/el2/base/haps/entry/files/vms/" + vmName;
+        std::string vmDir;
+        if (!aether::BuildContainedPath(aether::kVmStorageBaseDir, vmName, "", vmDir)) {
+            return false;
+        }
         return CreateDirectories(vmDir);
     } catch (...) {
         return false;
@@ -1679,12 +1709,17 @@ static bool CreateVmPerfenceFile(const VMConfig& config)
 // 更新VM状态
 static bool UpdateVMStatus(const std::string& vmName, const std::string& status) {
     try {
+        if (!aether::IsValidVmName(vmName)) {
+            return false;
+        }
         {
             std::lock_guard<std::mutex> stateLock(g_vmStateMutex);
             g_vmStates[vmName] = status;
         }
-        std::string vmDir = "/data/storage/el2/base/haps/entry/files/vms/" + vmName;
-        std::string statusPath = vmDir + "/vm_status.txt";
+        std::string statusPath;
+        if (!aether::BuildContainedPath(aether::kVmStorageBaseDir, vmName, "/vm_status.txt", statusPath)) {
+            return false;
+        }
         
         // 写入状态文件
         std::ofstream statusFile(statusPath);
@@ -2601,7 +2636,7 @@ static std::vector<std::string> BuildQemuArgs(const VMConfig& config) {
         bool vncAvailable = false;
         std::string displayConfig = config.display;
         if (displayConfig.empty()) {
-            displayConfig = "vnc=0.0.0.0:1";  // 默认 VNC 监听在 5901 端口（0.0.0.0 允许其他应用连接）
+            displayConfig = "vnc=127.0.0.1:1";  // 默认 VNC 仅监听本地回环 127.0.0.1:5901
         }
 
         // keymaps 存在才认为 VNC 可用
@@ -2639,31 +2674,19 @@ static std::vector<std::string> BuildQemuArgs(const VMConfig& config) {
             
             // 检查是否是 VNC 配置
             if (displayConfig.find("vnc") != std::string::npos) {
-                // 使用 -vnc 参数
-                // 格式：-vnc <host>:<display>,websocket=<port>
-                // (noVNC 已移除) 仅保留原生 VNC (RFB)
-                std::string vncArg = displayConfig;
-                if (vncArg.substr(0, 4) == "vnc=") {
-                    vncArg = vncArg.substr(4);  // 移除 "vnc=" 前缀
-                }
-                
-                // (noVNC 已移除) 不再支持 websocket 方式，若包含则移除，强制使用 RFB
-                const std::string wsKey = "websocket=";
-                size_t wsPos = vncArg.find(wsKey);
-                if (wsPos != std::string::npos) {
-                    // 删除 ",websocket=xxxx" 或 "websocket=xxxx" 片段（尽量宽容）
-                    size_t start = wsPos;
-                    if (start > 0 && vncArg[start - 1] == ',') start -= 1;
-                    size_t end = vncArg.find(',', wsPos);
-                    if (end == std::string::npos) end = vncArg.size();
-                    vncArg.erase(start, end - start);
-                    HilogPrint(std::string("QEMU: [WARN] websocket parameter removed (noVNC removed), vncArg=") + vncArg);
+                // 使用 -vnc 参数，强制默认本地回环并对外部访问要求显式 opt-in 与认证
+                std::string vncArg;
+                std::string vncErr;
+                if (!aether::SanitizeAndValidateVncArg(displayConfig, config.allowExternalVnc, vncArg, vncErr)) {
+                    HilogPrint("QEMU: [SECURITY] Rejected unsafe VNC config: " + vncErr + " (falling back to headless)");
+                    args.push_back("-display");
+                    args.push_back("none");
+                    displayConfig = "none";
                 } else {
                     HilogPrint(std::string("QEMU: [DEBUG] VNC display (RFB): ") + vncArg);
+                    args.push_back("-vnc");
+                    args.push_back(vncArg);
                 }
-                
-                args.push_back("-vnc");
-                args.push_back(vncArg);
             } else {
                 // 其他显示类型
                 args.push_back("-display");
@@ -2897,10 +2920,14 @@ static std::vector<std::string> BuildQemuArgs(const VMConfig& config) {
     // }
     HilogPrint("QEMU: [DEBUG] Shared folder disabled for stability");
 
-    // QMP 监控接口 (用于查询 VM 状态)
-    std::string qmpSocketPath = "/data/storage/el2/base/haps/entry/files/vms/" + config.name + "/qmp.sock";
-    args.push_back("-qmp");
-    args.push_back("unix:" + qmpSocketPath + ",server,nowait");
+    // QMP 监控接口 (用于查询 VM 状态，严格目录隔离)
+    std::string qmpSocketPath;
+    if (aether::BuildContainedPath(aether::kVmStorageBaseDir, config.name, "/qmp.sock", qmpSocketPath)) {
+        args.push_back("-qmp");
+        args.push_back("unix:" + qmpSocketPath + ",server,nowait");
+    } else {
+        HilogPrint("QEMU: [SECURITY] Refused invalid QMP socket path for VM name");
+    }
     
     // 监控接口：采用 QMP + guest 串口，主 monitor 关闭
     args.push_back("-monitor");
@@ -3623,6 +3650,17 @@ static napi_value StartVm(napi_env env, napi_callback_info info) {
     if (config.archType.empty()) {
         config.archType = "aarch64";
     }
+
+    if (!config.nographic && config.display.find("vnc") != std::string::npos) {
+        std::string sanitizedVnc;
+        std::string vncErr;
+        if (!aether::SanitizeAndValidateVncArg(config.display, config.allowExternalVnc, sanitizedVnc, vncErr)) {
+            HilogPrint("QEMU: [SECURITY] StartVm rejected VNC config: " + vncErr);
+            SetLastError(VmStartError::CONFIG_FAILED, "vnc_config", vncErr, config.name, config.logPath);
+            return retBool;
+        }
+        config.display = "vnc=" + sanitizedVnc;
+    }
     
     std::unique_lock<std::mutex> lock(g_vmMutex);
     
@@ -3962,6 +4000,9 @@ static bool SendVmQmpQuit(const std::string& socketPath)
 
 static bool RequestVmStop(const std::string& vmName, const std::string& logPath)
 {
+    if (!aether::IsValidVmName(vmName)) return false;
+    std::string qmpSocketPath;
+    if (!aether::BuildContainedPath(aether::kVmStorageBaseDir, vmName, "/qmp.sock", qmpSocketPath)) return false;
     std::lock_guard<std::mutex> lock(g_vmMutex);
     auto current = g_vmRunning.find(vmName);
     if (current == g_vmRunning.end() || !current->second || !current->second->IsActive()) return true;
@@ -3972,7 +4013,7 @@ static bool RequestVmStop(const std::string& vmName, const std::string& logPath)
     try {
         // Capture no joinable thread: if construction fails, ownership remains
         // in g_vmThreads and a subsequent stop can retry creating its monitor.
-        std::thread([vmName, logPath, run]() {
+        std::thread([vmName, logPath, qmpSocketPath, run]() {
             std::thread runner;
             {
                 std::lock_guard<std::mutex> ownerLock(g_vmMutex);
@@ -3988,7 +4029,7 @@ static bool RequestVmStop(const std::string& vmName, const std::string& logPath)
             }
             if (g_qemu_initialized.load()) qemu_system_shutdown_request(SHUTDOWN_CAUSE_HOST);
             aether::WaitForVmStop(*run,
-                [&]() { return SendVmQmpQuit("/data/storage/el2/base/haps/entry/files/vms/" + vmName + "/qmp.sock"); },
+                [&]() { return SendVmQmpQuit(qmpSocketPath); },
                 []() { return std::chrono::duration_cast<std::chrono::milliseconds>(
                     std::chrono::steady_clock::now().time_since_epoch()).count(); },
                 []() { std::this_thread::sleep_for(std::chrono::milliseconds(200)); },
@@ -4019,9 +4060,10 @@ static napi_value StopVm(napi_env env, napi_callback_info info)
     napi_value argv[1], result;
     napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
     std::string vmName;
-    const bool valid = argc >= 1 && NapiGetStringUtf8(env, argv[0], vmName) && !vmName.empty();
-    const bool accepted = valid && RequestVmStop(vmName,
-        "/data/storage/el2/base/haps/entry/files/vms/" + vmName + "/qemu.log");
+    std::string logPath;
+    const bool valid = argc >= 1 && NapiGetStringUtf8(env, argv[0], vmName) &&
+        aether::BuildContainedPath(aether::kVmStorageBaseDir, vmName, "/qemu.log", logPath);
+    const bool accepted = valid && RequestVmStop(vmName, logPath);
     napi_get_boolean(env, accepted, &result);
     return result;
 }
@@ -4049,7 +4091,7 @@ static napi_value QemuImgCreateDisk(napi_env env, napi_callback_info info) {
     if (argc < 2) return out;
 
     std::string vmName;
-    if (!NapiGetStringUtf8(env, argv[0], vmName) || vmName.empty()) return out;
+    if (!NapiGetStringUtf8(env, argv[0], vmName) || !aether::IsValidVmName(vmName)) return out;
 
     int32_t sizeGB = 0;
     napi_get_value_int32(env, argv[1], &sizeGB);
@@ -4066,8 +4108,13 @@ static napi_value QemuImgCreateDisk(napi_env env, napi_callback_info info) {
         return out;
     }
 
-    const std::string vmDir = "/data/storage/el2/base/haps/entry/files/vms/" + vmName;
-    const std::string diskPath = vmDir + "/disk.qcow2";
+    std::string vmDir;
+    std::string diskPath;
+    if (!aether::BuildContainedPath(aether::kVmStorageBaseDir, vmName, "", vmDir) ||
+        !aether::BuildContainedPath(aether::kVmStorageBaseDir, vmName, "/disk.qcow2", diskPath)) {
+        HilogPrint("QEMU: [DISK] Rejected invalid VM path in QemuImgCreateDisk");
+        return out;
+    }
 
     if (!overwrite && FileExists(diskPath)) {
         HilogPrint("QEMU: [DISK] disk already exists, overwrite=false: " + diskPath);
@@ -4104,7 +4151,7 @@ static napi_value QemuImgResizeDisk(napi_env env, napi_callback_info info) {
     if (argc < 2) return out;
 
     std::string vmName;
-    if (!NapiGetStringUtf8(env, argv[0], vmName) || vmName.empty()) return out;
+    if (!NapiGetStringUtf8(env, argv[0], vmName) || !aether::IsValidVmName(vmName)) return out;
 
     int32_t newSizeGB = 0;
     napi_get_value_int32(env, argv[1], &newSizeGB);
@@ -4116,19 +4163,38 @@ static napi_value QemuImgResizeDisk(napi_env env, napi_callback_info info) {
         return out;
     }
 
-    const std::string vmDir = "/data/storage/el2/base/haps/entry/files/vms/" + vmName;
-    const std::string diskPath = vmDir + "/disk.qcow2";
+    std::string vmDir;
+    std::string diskPath;
+    if (!aether::BuildContainedPath(aether::kVmStorageBaseDir, vmName, "", vmDir) ||
+        !aether::BuildContainedPath(aether::kVmStorageBaseDir, vmName, "/disk.qcow2", diskPath)) {
+        HilogPrint("QEMU: [DISK] Rejected invalid VM path in QemuImgResizeDisk");
+        return out;
+    }
 
     if (!FileExists(diskPath)) {
         HilogPrint("QEMU: [DISK] disk not found: " + diskPath);
         return out;
     }
 
-    // 优先走 qemu-img（符合你的诉求：用 qemu-img 扩容）
-    // 注意：如果运行环境缺少 qemu-img，这里会失败，UI 会提示用户。
-    std::string cmd = "qemu-img resize \"" + diskPath + "\" " + std::to_string(newSizeGB) + "G";
-    HilogPrint("QEMU: [DISK] exec: " + cmd);
-    int rc = system(cmd.c_str());
+    // 优先走 qemu-img（使用 posix_spawn 直接执行，避免 /bin/sh 命令注入）
+    std::string sizeArg = std::to_string(newSizeGB) + "G";
+    HilogPrint("QEMU: [DISK] exec: qemu-img resize " + diskPath + " " + sizeArg);
+    int rc = -1;
+    pid_t pid = -1;
+    char* const spawnArgv[] = {
+        const_cast<char*>("qemu-img"),
+        const_cast<char*>("resize"),
+        const_cast<char*>(diskPath.c_str()),
+        const_cast<char*>(sizeArg.c_str()),
+        nullptr
+    };
+    int spawnRc = posix_spawnp(&pid, "qemu-img", nullptr, nullptr, spawnArgv, environ);
+    if (spawnRc == 0 && pid > 0) {
+        int status = 0;
+        if (waitpid(pid, &status, 0) == pid && WIFEXITED(status)) {
+            rc = WEXITSTATUS(status);
+        }
+    }
     if (rc != 0) {
         HilogPrint("QEMU: [DISK] qemu-img resize failed rc=" + std::to_string(rc));
         // 兜底：raw 磁盘可以直接用 ftruncate 扩容/缩小；qcow2 必须依赖 qemu-img
@@ -4205,7 +4271,11 @@ static napi_value GetVmLogs(napi_env env, napi_callback_info info) {
 
 // 通过 QMP Unix socket 查询 VM 真实状态
 static std::string QueryVmStatusViaQmp(const std::string& vmName) {
-    std::string socketPath = "/data/storage/el2/base/haps/entry/files/vms/" + vmName + "/qmp.sock";
+    std::string socketPath;
+    if (!aether::BuildContainedPath(aether::kVmStorageBaseDir, vmName, "/qmp.sock", socketPath)) {
+        HilogPrint("QMP: Rejected invalid VM name in QueryVmStatusViaQmp");
+        return "unknown";
+    }
     
     // 创建 Unix socket
     int sock = socket(AF_UNIX, SOCK_STREAM, 0);
@@ -4380,7 +4450,15 @@ static napi_value GetLastError(napi_env env, napi_callback_info info) {
 // ============================================================
 
 static bool TakeScreenshotViaQmp(const std::string& vmName, const std::string& outputPath) {
-    std::string socketPath = "/data/storage/el2/base/haps/entry/files/vms/" + vmName + "/qmp.sock";
+    std::string socketPath;
+    if (!aether::BuildContainedPath(aether::kVmStorageBaseDir, vmName, "/qmp.sock", socketPath)) {
+        HilogPrint("QMP screendump: Rejected invalid VM name");
+        return false;
+    }
+    if (!aether::ValidateScreenshotOutputPath(outputPath, aether::kVmStorageBaseDir)) {
+        HilogPrint("QMP screendump: Rejected invalid outputPath");
+        return false;
+    }
     
     HilogPrint("QMP: Taking screenshot for VM: " + vmName);
     HilogPrint("QMP: Output path: " + outputPath);
@@ -4441,9 +4519,11 @@ static bool TakeScreenshotViaQmp(const std::string& vmName, const std::string& o
     buffer[n] = '\0';
     HilogPrint(std::string("QMP capabilities response: ") + buffer);
     
-    // 发送 screendump 命令
+    // 发送 screendump 命令（使用 RFC 8259 JSON 转义防止 QMP 注入）
     // 格式: {"execute": "screendump", "arguments": {"filename": "/path/to/file.ppm"}}
-    std::string screendumpCmd = "{\"execute\": \"screendump\", \"arguments\": {\"filename\": \"" + outputPath + "\"}}\n";
+    std::string screendumpCmd =
+        "{\"execute\": \"screendump\", \"arguments\": {\"filename\": \"" +
+        aether::JsonEscape(outputPath) + "\"}}\n";
     HilogPrint("QMP screendump command: " + screendumpCmd);
     
     if (send(sock, screendumpCmd.c_str(), screendumpCmd.length(), 0) <= 0) {
@@ -4659,6 +4739,9 @@ struct VncSession {
     std::atomic<bool> running;  // 在构造函数中初始化
     int width = 0;
     int height = 0;
+    int allocated_fb_w = 0;
+    int allocated_fb_h = 0;
+    size_t allocated_fb_bytes = 0;
     std::vector<uint8_t> frame; // RGBA8888 (ArkTS 可直接 createPixelMap，无需再做 BGRA->RGBA 转换)
     uint32_t seq = 0;           // frame 序号（每次更新递增）
     bool dirty = false;         // 是否有新帧
@@ -4887,18 +4970,41 @@ static rfbBool VncMallocFB(rfbClient* cl)
 
     const int w = cl->width;
     const int h = cl->height;
-    const size_t bytes = (size_t)w * (size_t)h * 4;
-    if (cl->frameBuffer) free(cl->frameBuffer);
-    cl->frameBuffer = (uint8_t*)malloc(bytes);
-    if (!cl->frameBuffer) return false;
+    size_t bytes = 0;
+    if (!aether::ComputeVncFramebufferBytes(w, h, bytes)) {
+        HilogPrint("VNC: VncMallocFB rejected invalid framebuffer dimensions: " +
+                   std::to_string(w) + "x" + std::to_string(h));
+        return false;
+    }
+
+    uint8_t* newFb = static_cast<uint8_t*>(malloc(bytes));
+    if (!newFb) {
+        HilogPrint("VNC: VncMallocFB failed to allocate framebuffer (" + std::to_string(bytes) + " bytes)");
+        return false;
+    }
 
     // 通过 clientData 直接拿到 session（避免全局 map 扫描 & 线程竞争）
     VncSession* s = reinterpret_cast<VncSession*>(rfbClientGetClientData(cl, &g_vnc_clientdata_tag));
     if (s) {
-        std::lock_guard<std::mutex> lk(s->mtx);
-        s->width = w;
-        s->height = h;
-        s->frame.resize(bytes);
+        try {
+            std::vector<uint8_t> nextFrame(bytes);
+            std::lock_guard<std::mutex> lk(s->mtx);
+            if (cl->frameBuffer) free(cl->frameBuffer);
+            cl->frameBuffer = newFb;
+            s->width = w;
+            s->height = h;
+            s->allocated_fb_w = w;
+            s->allocated_fb_h = h;
+            s->allocated_fb_bytes = bytes;
+            s->frame.swap(nextFrame);
+        } catch (const std::bad_alloc&) {
+            free(newFb);
+            HilogPrint("VNC: VncMallocFB caught std::bad_alloc resizing session frame");
+            return false;
+        }
+    } else {
+        if (cl->frameBuffer) free(cl->frameBuffer);
+        cl->frameBuffer = newFb;
     }
     return true;
 }
@@ -4909,29 +5015,47 @@ static void VncGotUpdate(rfbClient* cl, int x, int y, int w, int h)
     if (!cl || !cl->frameBuffer) return;
     VncSession* s = reinterpret_cast<VncSession*>(rfbClientGetClientData(cl, &g_vnc_clientdata_tag));
     if (!s) return;
+
+    const int ww = cl->width;
+    const int hh = cl->height;
+    size_t bytes = 0;
+    if (!aether::ComputeVncFramebufferBytes(ww, hh, bytes)) {
+        HilogPrint("VNC: VncGotUpdate rejected invalid framebuffer dimensions: " +
+                   std::to_string(ww) + "x" + std::to_string(hh));
+        return;
+    }
+
+    // Verify cl->frameBuffer matches the last accepted allocation size.
+    {
+        std::lock_guard<std::mutex> lk(s->mtx);
+        if (s->allocated_fb_bytes < bytes || s->allocated_fb_w != ww || s->allocated_fb_h != hh) {
+            HilogPrint("VNC: VncGotUpdate skipped mismatched framebuffer dimensions");
+            return;
+        }
+    }
+
             // 把 BGRA 帧投递给 render 线程（NativeWindow 的 create/flush 必须在同一线程内完成）
 #if defined(__OHOS__)
-            {
+            try {
                 std::lock_guard<std::mutex> lk2(s->frame_mtx);
-                const int ww = cl->width;
-                const int hh = cl->height;
-                const size_t bytes = (size_t)ww * (size_t)hh * 4;
+                s->fb_bgra.resize(bytes);
                 s->fb_w = ww;
                 s->fb_h = hh;
-                s->fb_bgra.resize(bytes);
                 std::memcpy(s->fb_bgra.data(), cl->frameBuffer, bytes);
                 s->frame_dirty.store(true);
+            } catch (const std::bad_alloc&) {
+                HilogPrint("VNC: VncGotUpdate caught std::bad_alloc resizing fb_bgra");
+                return;
             }
             s->render_cv.notify_one();
 #else
-            std::lock_guard<std::mutex> lk(s->mtx);
-            if (s->width != cl->width || s->height != cl->height) {
-                s->width = cl->width; s->height = cl->height; s->frame.resize((size_t)s->width * s->height * 4);
-            }
-            const int ww = cl->width;
-            const int hh = cl->height;
-            const size_t bytes = (size_t)ww * (size_t)hh * 4;
-            if (s->frame.size() >= bytes) {
+            try {
+                std::lock_guard<std::mutex> lk(s->mtx);
+                if (s->width != ww || s->height != hh || s->frame.size() < bytes) {
+                    s->frame.resize(bytes);
+                    s->width = ww;
+                    s->height = hh;
+                }
                 const uint8_t* src = reinterpret_cast<const uint8_t*>(cl->frameBuffer);
                 uint8_t* dst = s->frame.data();
                 for (size_t i = 0; i < bytes; i += 4) {
@@ -4942,11 +5066,14 @@ static void VncGotUpdate(rfbClient* cl, int x, int y, int w, int h)
                 }
                 s->seq++;
                 s->dirty = true;
+            } catch (const std::bad_alloc&) {
+                HilogPrint("VNC: VncGotUpdate caught std::bad_alloc resizing frame");
+                return;
             }
 #endif
             // 关键：继续请求下一帧（增量更新）。否则很多 VNC 服务端不会主动推送后续帧，
             // Viewer 会一直停在 "Display Output Is Not Active"。
-            SendFramebufferUpdateRequest(cl, 0, 0, cl->width, cl->height, TRUE);
+            SendFramebufferUpdateRequest(cl, 0, 0, ww, hh, TRUE);
 }
 
 static void VncWorker(VncSession* s)
@@ -5477,12 +5604,20 @@ static napi_value SetupTpm(napi_env env, napi_callback_info info) {
         return result;
     }
     
-    char vmName[256] = {0};
-    size_t len = 0;
-    napi_get_value_string_utf8(env, argv[0], vmName, sizeof(vmName), &len);
+    std::string vmName;
+    if (!NapiGetStringUtf8(env, argv[0], vmName) || !aether::IsValidVmName(vmName)) {
+        napi_value errVal;
+        napi_create_string_utf8(env, "无效的虚拟机名称", NAPI_AUTO_LENGTH, &errVal);
+        napi_set_named_property(env, result, "error", errVal);
+        napi_value successVal;
+        napi_get_boolean(env, false, &successVal);
+        napi_set_named_property(env, result, "success", successVal);
+        return result;
+    }
     
-    tpm_setup_result_t tpmResult;
-    int ret = qemu_setup_tpm(vmName, &tpmResult);
+    tpm_setup_result_t tpmResult = {};
+    int ret = qemu_setup_tpm(vmName.c_str(), &tpmResult);
+    (void)ret;
     
     napi_value successVal;
     napi_get_boolean(env, tpmResult.success != 0, &successVal);
@@ -5531,12 +5666,20 @@ static napi_value SetupUefi(napi_env env, napi_callback_info info) {
         return result;
     }
     
-    char vmName[256] = {0};
-    size_t len = 0;
-    napi_get_value_string_utf8(env, argv[0], vmName, sizeof(vmName), &len);
+    std::string vmName;
+    if (!NapiGetStringUtf8(env, argv[0], vmName) || !aether::IsValidVmName(vmName)) {
+        napi_value errVal;
+        napi_create_string_utf8(env, "无效的虚拟机名称", NAPI_AUTO_LENGTH, &errVal);
+        napi_set_named_property(env, result, "error", errVal);
+        napi_value successVal;
+        napi_get_boolean(env, false, &successVal);
+        napi_set_named_property(env, result, "success", successVal);
+        return result;
+    }
     
-    uefi_setup_result_t uefiResult;
-    int ret = qemu_setup_uefi(vmName, &uefiResult);
+    uefi_setup_result_t uefiResult = {};
+    int ret = qemu_setup_uefi(vmName.c_str(), &uefiResult);
+    (void)ret;
     
     napi_value successVal;
     napi_get_boolean(env, uefiResult.success != 0, &successVal);
