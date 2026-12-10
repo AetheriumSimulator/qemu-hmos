@@ -28,12 +28,15 @@ struct AppsPage {
     
     try {
       // 启动VM并运行应用
-      const ok: boolean = qemu.startVm({
+      const vmConfig = {
         name: 'default-vm',
         accel: qemu.kvmSupported() ? 'kvm' : 'tcg,thread=multi,tb-size=128',
         display: 'vnc=127.0.0.1:1',
         nographic: false
-      });
+      };
+      const ok: boolean = typeof qemu.startVmAsync === 'function'
+        ? await qemu.startVmAsync(vmConfig)
+        : qemu.startVm(vmConfig);
       
       if (!ok) {
         this.error = 'VM启动失败';

@@ -73,6 +73,7 @@ export interface QemuModule {
   enableJit(): boolean;
   kvmSupported(): boolean;
   startVm(config: VMConfig): boolean;
+  startVmAsync?(config: VMConfig): Promise<boolean>;
   stopVm(name: string): boolean;
   // Consent is bound to a running Native session; stale grants are rejected.
   getMicrophoneSession(vmName: string): number;
@@ -80,6 +81,9 @@ export interface QemuModule {
   getMicrophoneStatus(vmName: string): string;
   getVmLogs(name: string, startLine?: number): string[];
   getVmStatus(name: string): string;
+  getVmStatusAsync?(name: string): Promise<string>;
+  takeScreenshot?(vmName: string, outputPath: string): boolean;
+  takeScreenshotAsync?(vmName: string, outputPath: string): Promise<boolean>;
   getLastError?(): QemuLastError;
   getDeviceCapabilities?(): DeviceCapabilities;
   getSupportedDevices?(): SupportedDevices;

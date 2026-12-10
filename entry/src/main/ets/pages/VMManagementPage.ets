@@ -402,12 +402,15 @@ export struct VMManagementPage {
     this.isLoading = true
 
     try {
-      const success = qemu.startVm?.({
+      const vmConfig = {
         name: vm.name,
         accel: qemu.kvmSupported?.() ? 'kvm' : 'tcg,thread=multi',
         display: 'vnc=127.0.0.1:1',
         nographic: false
-      })
+      }
+      const success = typeof qemu.startVmAsync === 'function'
+        ? await qemu.startVmAsync(vmConfig)
+        : qemu.startVm?.(vmConfig)
 
       if (success) {
         // 更新状态

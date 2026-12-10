@@ -1,4 +1,4 @@
-﻿/**
+/**
  * QEMU HarmonyOS NAPI module loader.
  * Uses static import for native module loading.
  */
@@ -72,6 +72,7 @@ export interface QemuModule {
   enableJit(): boolean;
   kvmSupported(): boolean;
   startVm(config: VMConfig): boolean;
+  startVmAsync?(config: VMConfig): Promise<boolean>;
   stopVm(name: string): boolean;
   // Consent is bound to a running Native session; stale grants are rejected.
   getMicrophoneSession(vmName: string): number;
@@ -79,6 +80,9 @@ export interface QemuModule {
   getMicrophoneStatus(vmName: string): string;
   getVmLogs(name: string, startLine?: number): string[];
   getVmStatus?(name: string): string;
+  getVmStatusAsync?(name: string): Promise<string>;
+  takeScreenshot?(vmName: string, outputPath: string): boolean;
+  takeScreenshotAsync?(vmName: string, outputPath: string): Promise<boolean>;
   getLastError?(): QemuLastError;
   getDeviceCapabilities?(): DeviceCapabilities;
   getSupportedDevices?(): SupportedDevices;
@@ -129,9 +133,13 @@ function createStub(): QemuModule {
     enableJit: () => { warn('enableJit'); return false; },
     kvmSupported: () => false,
     startVm: () => { warn('startVm'); return false; },
+    startVmAsync: async () => { warn('startVmAsync'); return false; },
     stopVm: () => { warn('stopVm'); return false; },
     getVmLogs: () => [],
     getVmStatus: () => 'stopped',
+    getVmStatusAsync: async () => 'stopped',
+    takeScreenshot: () => { warn('takeScreenshot'); return false; },
+    takeScreenshotAsync: async () => { warn('takeScreenshotAsync'); return false; },
     getMicrophoneSession: () => 0,
     setMicrophoneEnabled: () => false,
     getMicrophoneStatus: () => 'unavailable',

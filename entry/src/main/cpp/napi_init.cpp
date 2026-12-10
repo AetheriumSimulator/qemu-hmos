@@ -3139,6 +3139,8 @@ static void TryLoadCoreFromSelfDir(const std::string& logPath)
 
 // 当前加载的架构（用于避免重复加载相同架构）
 static std::string g_loaded_arch;
+// 专用于串行化 dlopen/dlclose，避免在加载核心库期间持有 g_vmMutex
+static std::mutex g_qemuCoreLoadMutex;
 
 // 根据架构获取 .so 文件名
 static std::string GetQemuLibName(const std::string& archType) {
@@ -3150,6 +3152,7 @@ static std::string GetQemuLibName(const std::string& archType) {
 // The current package carries one ARM64 core; reject other architectures before dlopen.
 static bool EnsureQemuCoreLoaded(const std::string& logPath, const std::string& archType = "aarch64")
 {
+    std::lock_guard<std::mutex> loadLock(g_qemuCoreLoadMutex);
     if (!IsSupportedQemuArch(archType)) {
         WriteLog(logPath, "[QEMU] Unsupported architecture for bundled core: " + archType);
         HilogPrint("QEMU: unsupported architecture for bundled core: " + archType);
@@ -3583,32 +3586,25 @@ static napi_value KvmSupported(napi_env env, napi_callback_info info) {
 
 static bool RequestVmStop(const std::string& vmName, const std::string& logPath);
 
-static napi_value StartVm(napi_env env, napi_callback_info info) {
-    // ============ 诊断：在任何操作之前打印日志 ============
-    OH_LOG_Print(LOG_APP, LOG_ERROR, LOG_DOMAIN, "QEMU_START", ">>> StartVm 函数入口 <<<");
-    
-    HilogPrint("QEMU: StartVm function called!");
+static bool ParseAndValidateStartVmConfig(napi_env env, napi_callback_info info, VMConfig& outConfig) {
     size_t argc = 1;
     napi_value argv[1];
     napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
-    
-    OH_LOG_Print(LOG_APP, LOG_ERROR, LOG_DOMAIN, "QEMU_START", ">>> 获取参数成功, argc=%{public}zu <<<", argc);
 
-    napi_value retBool;
-    napi_get_boolean(env, false, &retBool);
+    OH_LOG_Print(LOG_APP, LOG_ERROR, LOG_DOMAIN, "QEMU_START", ">>> 获取参数成功, argc=%{public}zu <<<", argc);
 
     if (argc < 1) {
         SetLastError(VmStartError::CONFIG_FAILED, "config", "No config provided");
         napi_throw_error(env, nullptr, "No config provided");
-        return retBool;
+        return false;
     }
-    
+
     bool ok = false;
     VMConfig config = ParseVMConfig(env, argv[0], ok);
     if (!ok) {
         SetLastError(VmStartError::CONFIG_FAILED, "config", "Invalid VM config");
         napi_throw_error(env, nullptr, "Invalid config");
-        return retBool;
+        return false;
     }
 
     if (!IsSupportedQemuArch(config.archType)) {
@@ -3618,58 +3614,95 @@ static napi_value StartVm(napi_env env, napi_callback_info info) {
         HilogPrint("QEMU: " + message);
         SetLastError(VmStartError::CONFIG_FAILED, "config", message, config.name, config.logPath);
         napi_throw_error(env, nullptr, message.c_str());
-        return retBool;
+        return false;
     }
     if (config.archType.empty()) {
         config.archType = "aarch64";
     }
-    
-    std::unique_lock<std::mutex> lock(g_vmMutex);
-    
-    // 检查VM是否已在运行
-    if (g_vmRunning.find(config.name) != g_vmRunning.end() && g_vmRunning[config.name]->BlocksStart()) {
-        HilogPrint("QEMU: VM '" + config.name + "' is already running");
-        SetLastError(VmStartError::ALREADY_RUNNING, "state", "VM is already running", config.name, config.logPath);
-        return retBool;
-    }
-    
-    // One embedded core owns the process-wide OHAudio input. A second VM
-    // would share voices and must never inherit the first VM's consent.
-    for (const auto &vm : g_vmRunning) {
-        if (vm.second && vm.second->BlocksStart()) {
-            SetLastError(VmStartError::ALREADY_RUNNING, "state",
-                         "Another embedded VM is still running or stopping", config.name, config.logPath);
-            return retBool;
+
+    outConfig = std::move(config);
+    return true;
+}
+
+static bool ExecuteVmStart(const VMConfig& config) {
+    // Phase 1: Admission check and lifecycle slot reservation under narrowed g_vmMutex.
+    std::shared_ptr<aether::VmLifecycle> run;
+    {
+        const auto lockStart = std::chrono::steady_clock::now();
+        std::lock_guard<std::mutex> lock(g_vmMutex);
+
+        // 检查VM是否已在运行
+        if (g_vmRunning.find(config.name) != g_vmRunning.end() && g_vmRunning[config.name]->BlocksStart()) {
+            HilogPrint("QEMU: VM '" + config.name + "' is already running");
+            SetLastError(VmStartError::ALREADY_RUNNING, "state", "VM is already running", config.name, config.logPath);
+            return false;
         }
+
+        // One embedded core owns the process-wide OHAudio input. A second VM
+        // would share voices and must never inherit the first VM's consent.
+        for (const auto &vm : g_vmRunning) {
+            if (vm.second && vm.second->BlocksStart()) {
+                SetLastError(VmStartError::ALREADY_RUNNING, "state",
+                             "Another embedded VM is still running or stopping", config.name, config.logPath);
+                return false;
+            }
+        }
+
+        // A naturally returned runner can still own a joinable std::thread.
+        // Never replace it (std::thread assignment would terminate the process).
+        // Reentry of this process-wide fullcore is not established by this change.
+        for (const auto &runner : g_vmThreads) {
+            if (runner.second.joinable()) {
+                SetLastError(VmStartError::ALREADY_RUNNING, "state",
+                             "Previous embedded runner has not been reaped; restart the application",
+                             config.name, config.logPath);
+                return false;
+            }
+        }
+
+        run = std::make_shared<aether::VmLifecycle>();
+        g_vmRunning[config.name] = run;
+
+        const auto lockUs = std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now() - lockStart).count();
+        HilogPrint("QEMU: [PERF] StartVm admission g_vmMutex held " + std::to_string(lockUs) + "us");
     }
 
-    // A naturally returned runner can still own a joinable std::thread.
-    // Never replace it (std::thread assignment would terminate the process).
-    // Reentry of this process-wide fullcore is not established by this change.
-    for (const auto &runner : g_vmThreads) {
-        if (runner.second.joinable()) {
-            SetLastError(VmStartError::ALREADY_RUNNING, "state",
-                         "Previous embedded runner has not been reaped; restart the application",
-                         config.name, config.logPath);
-            return retBool;
+    auto rollbackReservation = [&](const std::string& reason, bool markFailed) {
+        if (!reason.empty()) {
+            run->Fail(reason);
         }
-    }
+        run->Complete(0);
+        {
+            std::lock_guard<std::mutex> lock(g_vmMutex);
+            auto it = g_vmRunning.find(config.name);
+            if (it != g_vmRunning.end() && it->second == run) {
+                g_vmRunning.erase(it);
+            }
+        }
+        if (markFailed) {
+            UpdateVMStatus(config.name, "failed");
+        }
+    };
 
+    // Phase 2: Disk/config/UEFI preparation and core library loading without holding g_vmMutex.
     HilogPrint("QEMU: Starting VM '" + config.name + "' with accel=" + config.accel + " display=" + config.display);
-    
+
     // 创建VM目录结构
     if (!CreateVMDirectory(config.name)) {
         WriteLog(config.logPath, "Failed to create VM directory for: " + config.name);
+        rollbackReservation("Failed to create VM directory", false);
         SetLastError(VmStartError::CONFIG_FAILED, "vm_directory", "Failed to create VM directory", config.name, config.logPath);
-        return retBool;
+        return false;
     }
     WriteLog(config.logPath, "VM directory created for: " + config.name);
-    
+
     // 创建VM配置文件
     if (!CreateVMConfigFile(config)) {
         WriteLog(config.logPath, "Failed to create VM config file for: " + config.name);
+        rollbackReservation("Failed to create VM config file", false);
         SetLastError(VmStartError::CONFIG_FAILED, "vm_config", "Failed to create VM config file", config.name, config.logPath);
-        return retBool;
+        return false;
     }
     WriteLog(config.logPath, "VM config file created for: " + config.name);
 
@@ -3679,18 +3712,18 @@ static napi_value StartVm(napi_env env, napi_callback_info info) {
     } else {
         WriteLog(config.logPath, "VM perfence file created for: " + config.name);
     }
-    
+
     // 更新VM状态为准备中
     UpdateVMStatus(config.name, "preparing");
-    
+
     // 创建虚拟磁盘
     if (!FileExists(config.diskPath)) {
         WriteLog(config.logPath, "Creating virtual disk: " + config.diskPath);
         if (!CreateVirtualDisk(config.diskPath, config.diskSizeGB)) {
             WriteLog(config.logPath, "Failed to create virtual disk");
-            UpdateVMStatus(config.name, "failed");
+            rollbackReservation("Failed to create virtual disk", true);
             SetLastError(VmStartError::DISK_CREATE_FAILED, "disk", "Failed to create virtual disk", config.name, config.logPath);
-            return retBool;
+            return false;
         }
         WriteLog(config.logPath, "Virtual disk created successfully");
     }
@@ -3700,13 +3733,13 @@ static napi_value StartVm(napi_env env, napi_callback_info info) {
     // - qcow2 disk：必须有有效 refcount table，否则视为损坏（常见于旧版内置 qcow2 伪实现生成的镜像）
     if (FileExists(config.diskPath) && IsQcow2FileQuick(config.diskPath)) {
         if (!PreflightQcow2RefcountTable(config.diskPath)) {
-            UpdateVMStatus(config.name, "failed");
-            SetLastError(VmStartError::CONFIG_FAILED, "disk_preflight",
-                         "Disk image is corrupt (qcow2 refcount table invalid)", config.name, config.logPath);
-            return retBool;
+            const std::string message = "Disk image is corrupt (qcow2 refcount table invalid)";
+            rollbackReservation(message, true);
+            SetLastError(VmStartError::CONFIG_FAILED, "disk_preflight", message, config.name, config.logPath);
+            return false;
         }
     }
-    
+
     // ========== 打印用户选择的设备配置 ==========
     WriteLog(config.logPath, "========== Device Configuration ==========");
     WriteLog(config.logPath, "[CONFIG] Machine: " + (config.machine.empty() ? "virt (default)" : config.machine));
@@ -3717,8 +3750,8 @@ static napi_value StartVm(napi_env env, napi_callback_info info) {
     WriteLog(config.logPath, "[CONFIG] CPU Count: " + std::to_string(config.cpuCount));
     WriteLog(config.logPath, "[CONFIG] QEMU Data Dir: " + (config.qemuDataDir.empty() ? "(not set)" : config.qemuDataDir));
     WriteLog(config.logPath, "==========================================");
-    
-    // 构建QEMU参数
+
+    // 构建QEMU参数（包含 UEFI NVRAM CopyFileTruncate + fsync）
     std::vector<std::string> args = BuildQemuArgs(config);
     std::string cmdStr = "Starting VM with command: ";
     for (const auto& arg : args) {
@@ -3731,18 +3764,8 @@ static napi_value StartVm(napi_env env, napi_callback_info info) {
     WriteLog(config.logPath, "Checking VM files...");
     WriteLog(config.logPath, "Disk path: " + config.diskPath + " (exists: " + (FileExists(config.diskPath) ? "yes" : "no") + ")");
     HilogPrint("QEMU: Disk exists: " + std::string(FileExists(config.diskPath) ? "yes" : "no"));
-    
-    // 初始化日志缓冲区
-    g_vmLogBuffers[config.name].clear();
-    // 确保互斥锁存在（map会自动创建）
-    g_vmLogMutexes[config.name];
-    
-    // 设置全局变量供QEMU函数使用
-    g_current_vm_name = config.name;
-    g_current_log_path = config.logPath;
-    g_current_arch_type = config.archType.empty() ? "aarch64" : config.archType;
-    
-    // 启动前确保核心库可用（根据架构加载对应的 .so）
+
+    // 启动前确保核心库可用（由 g_qemuCoreLoadMutex 保护，不持有 g_vmMutex）
     std::string archType = config.archType.empty() ? "aarch64" : config.archType;
     WriteLog(config.logPath, "[QEMU] Loading QEMU core for architecture: " + archType);
     const bool coreLoaded = EnsureQemuCoreLoaded(config.logPath, archType);
@@ -3751,74 +3774,115 @@ static napi_value StartVm(napi_env env, napi_callback_info info) {
         std::string libName = GetQemuLibName(archType);
         WriteLog(config.logPath, "[QEMU] Please ensure " + libName + " is properly installed in the app bundle.");
         WriteLog(config.logPath, "[QEMU] Core library missing, running stub diagnostics is available in this log.");
-        UpdateVMStatus(config.name, "failed");
         const std::string message = libName + " not found or required symbols failed to load";
+        rollbackReservation(message, true);
         SetLastError(VmStartError::CORE_LIB_MISSING, "core_load", message, config.name, config.logPath);
-        return retBool;
+        return false;
     }
 
-    const uint32_t microphoneSession = g_microphone.Begin(config.name);
-
-    // 启动VM线程
-    const auto run = std::make_shared<aether::VmLifecycle>();
-    g_vmRunning[config.name] = run;
-    
-    // Mark the VM as starting until qemu_init completes successfully.
-    UpdateVMStatus(config.name, "starting");
+    // Phase 3: Register runner thread under narrowed g_vmMutex.
+    uint32_t microphoneSession = 0;
     {
-        std::lock_guard<std::mutex> stateLock(g_vmStateMutex);
-        g_vmStartupStates[config.name] = VmStartupState{};
+        const auto lockStart = std::chrono::steady_clock::now();
+        std::lock_guard<std::mutex> lock(g_vmMutex);
+
+        if (run->Read().stopRequested) {
+            run->Complete(0);
+            auto it = g_vmRunning.find(config.name);
+            if (it != g_vmRunning.end() && it->second == run) {
+                g_vmRunning.erase(it);
+            }
+            UpdateVMStatus(config.name, "stopped");
+            SetLastError(VmStartError::INIT_FAILED, "startup_cancelled",
+                         "VM stop requested before runner started", config.name, config.logPath);
+            return false;
+        }
+
+        // 初始化日志缓冲区
+        g_vmLogBuffers[config.name].clear();
+        // 确保互斥锁存在（map会自动创建）
+        g_vmLogMutexes[config.name];
+
+        // 设置全局变量供QEMU函数使用
+        g_current_vm_name = config.name;
+        g_current_log_path = config.logPath;
+        g_current_arch_type = archType;
+
+        microphoneSession = g_microphone.Begin(config.name);
+
+        // Mark the VM as starting until qemu_init completes successfully.
+        UpdateVMStatus(config.name, "starting");
+        {
+            std::lock_guard<std::mutex> stateLock(g_vmStateMutex);
+            g_vmStartupStates[config.name] = VmStartupState{};
+        }
+
+        // 保存 vmName 用于在回调中使用
+        std::string vmName = config.name;
+
+        try {
+            g_vmThreads[config.name] = std::thread([config, args, vmName, microphoneSession, run]() {
+                std::vector<char*> cargs;
+                for (const auto &s : args) {
+                    cargs.push_back(const_cast<char*>(s.c_str()));
+                }
+
+                // 在进入 QEMU 主循环前启动 stdout/stderr/stdin 捕获（并把 stdout/stderr 落盘到 VM 目录）
+                g_logCapture = std::make_unique<CaptureQemuOutput>(config.vmDir);
+
+                WriteLog(config.logPath, "VM thread started");
+                // 这里也通过 Hilog 打一条，方便在设备上直接看到 VM 主线程已启动
+                HilogPrint("QEMU: VM thread started for VM '" + vmName + "'");
+                int exitCode = QemuCoreMainOrStub(static_cast<int>(cargs.size()), cargs.data(), vmName, microphoneSession, run);
+                g_microphone.End(microphoneSession);
+                WriteLog(config.logPath, "VM exited with code: " + std::to_string(exitCode));
+
+                // 退出后释放捕获器，恢复文件描述符并释放 JS 回调
+                g_logCapture.reset();
+
+                // A non-zero runtime exit is a failure. Only a clean zero exit is stopped.
+                if (exitCode != 0) {
+                    run->Fail("VM exited with code " + std::to_string(exitCode));
+                    bool startupFailed = false;
+                    {
+                        std::lock_guard<std::mutex> stateLock(g_vmStateMutex);
+                        auto stateIt = g_vmStartupStates.find(vmName);
+                        startupFailed = stateIt != g_vmStartupStates.end() && stateIt->second.completed &&
+                            !stateIt->second.success;
+                    }
+                    if (!startupFailed) {
+                        SetLastError(VmStartError::LOOP_CRASHED, "runtime",
+                                     "VM exited with code " + std::to_string(exitCode), vmName, config.logPath);
+                    }
+                }
+                // Keep ownership until capture and callback cleanup have completed.
+                // A clean core return cannot erase an earlier timeout or stop failure.
+                const std::string errorMsg = run->Read().error;
+                const VmStartError error = errorMsg.empty() ? VmStartError::SUCCESS : VmStartError::LOOP_CRASHED;
+                NotifyVmStartResult(vmName, error, exitCode, errorMsg);
+                run->Complete(exitCode);
+                UpdateVMStatus(config.name, run->Read().status);
+            });
+        } catch (const std::exception& error) {
+            g_microphone.End(microphoneSession);
+            const std::string message = std::string("Failed to start VM thread: ") + error.what();
+            run->Fail(message);
+            run->Complete(0);
+            auto it = g_vmRunning.find(config.name);
+            if (it != g_vmRunning.end() && it->second == run) {
+                g_vmRunning.erase(it);
+            }
+            UpdateVMStatus(config.name, "failed");
+            SetLastError(VmStartError::INIT_FAILED, "thread_create", message, config.name, config.logPath);
+            return false;
+        }
+
+        const auto lockUs = std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now() - lockStart).count();
+        HilogPrint("QEMU: [PERF] StartVm launch g_vmMutex held " + std::to_string(lockUs) + "us");
     }
-    
-    // 保存 vmName 用于在回调中使用
-    std::string vmName = config.name;
-    
-    g_vmThreads[config.name] = std::thread([config, args, vmName, microphoneSession, run]() {
-        std::vector<char*> cargs;
-        for (const auto &s : args) {
-            cargs.push_back(const_cast<char*>(s.c_str()));
-        }
 
-        // 在进入 QEMU 主循环前启动 stdout/stderr/stdin 捕获（并把 stdout/stderr 落盘到 VM 目录）
-        g_logCapture = std::make_unique<CaptureQemuOutput>(config.vmDir);
-
-        WriteLog(config.logPath, "VM thread started");
-        // 这里也通过 Hilog 打一条，方便在设备上直接看到 VM 主线程已启动
-        HilogPrint("QEMU: VM thread started for VM '" + vmName + "'");
-        int exitCode = QemuCoreMainOrStub(static_cast<int>(cargs.size()), cargs.data(), vmName, microphoneSession, run);
-        g_microphone.End(microphoneSession);
-        WriteLog(config.logPath, "VM exited with code: " + std::to_string(exitCode));
-
-        // 退出后释放捕获器，恢复文件描述符并释放 JS 回调
-        g_logCapture.reset();
-        
-        // A non-zero runtime exit is a failure. Only a clean zero exit is stopped.
-        if (exitCode != 0) {
-            run->Fail("VM exited with code " + std::to_string(exitCode));
-            bool startupFailed = false;
-            {
-                std::lock_guard<std::mutex> stateLock(g_vmStateMutex);
-                auto stateIt = g_vmStartupStates.find(vmName);
-                startupFailed = stateIt != g_vmStartupStates.end() && stateIt->second.completed &&
-                    !stateIt->second.success;
-            }
-            if (!startupFailed) {
-                SetLastError(VmStartError::LOOP_CRASHED, "runtime",
-                             "VM exited with code " + std::to_string(exitCode), vmName, config.logPath);
-            }
-        }
-        // Keep ownership until capture and callback cleanup have completed.
-        // A clean core return cannot erase an earlier timeout or stop failure.
-        const std::string errorMsg = run->Read().error;
-        const VmStartError error = errorMsg.empty() ? VmStartError::SUCCESS : VmStartError::LOOP_CRASHED;
-        NotifyVmStartResult(vmName, error, exitCode, errorMsg);
-        run->Complete(exitCode);
-        UpdateVMStatus(config.name, run->Read().status);
-    });
-
-    // Wait briefly for qemu_init to either complete or fail so a short startup
-    // failure is reported synchronously to ArkTS instead of being shown as running.
-    lock.unlock();
+    // Phase 4: Wait briefly for qemu_init to complete or fail without holding g_vmMutex.
     VmStartupState startup;
     bool startupReady = false;
     {
@@ -3840,7 +3904,7 @@ static napi_value StartVm(napi_env env, napi_callback_info info) {
         UpdateVMStatus(config.name, run->Read().status);
         SetLastError(VmStartError::INIT_FAILED, "startup_timeout", message, config.name, config.logPath);
         RequestVmStop(config.name, config.logPath);
-        return retBool;
+        return false;
     }
     if (!startup.success) {
         g_microphone.End(microphoneSession);
@@ -3848,12 +3912,115 @@ static napi_value StartVm(napi_env env, napi_callback_info info) {
         UpdateVMStatus(config.name, run->Read().status);
         SetLastError(VmStartError::INIT_FAILED, "core_init", startup.message, config.name, config.logPath);
         RequestVmStop(config.name, config.logPath);
-        return retBool;
+        return false;
     }
 
     SetLastError(VmStartError::SUCCESS, "startup", "VM startup completed", config.name, config.logPath);
-    napi_get_boolean(env, true, &retBool);
+    return true;
+}
+
+static napi_value StartVm(napi_env env, napi_callback_info info) {
+    // ============ 诊断：在任何操作之前打印日志 ============
+    OH_LOG_Print(LOG_APP, LOG_ERROR, LOG_DOMAIN, "QEMU_START", ">>> StartVm 函数入口 <<<");
+
+    HilogPrint("QEMU: StartVm function called!");
+
+    napi_value retBool;
+    napi_get_boolean(env, false, &retBool);
+
+    VMConfig config;
+    if (!ParseAndValidateStartVmConfig(env, info, config)) {
+        return retBool;
+    }
+
+    const bool started = ExecuteVmStart(config);
+    napi_get_boolean(env, started, &retBool);
     return retBool;
+}
+
+struct StartVmWorkContext {
+    napi_async_work work = nullptr;
+    napi_deferred deferred = nullptr;
+    VMConfig config;
+    bool success = false;
+    std::chrono::steady_clock::time_point dispatchTime;
+};
+
+static void ExecuteStartVmWork(napi_env env, void* data) {
+    (void)env;
+    auto* ctx = static_cast<StartVmWorkContext*>(data);
+    ctx->success = ExecuteVmStart(ctx->config);
+}
+
+static void CompleteStartVmWork(napi_env env, napi_status status, void* data) {
+    auto* ctx = static_cast<StartVmWorkContext*>(data);
+    const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - ctx->dispatchTime).count();
+    HilogPrint("QEMU: [PERF] StartVmAsync completed vm=" + ctx->config.name +
+               " success=" + std::string((status == napi_ok && ctx->success) ? "true" : "false") +
+               " elapsed=" + std::to_string(elapsedMs) + "ms");
+
+    napi_value result;
+    napi_get_boolean(env, status == napi_ok && ctx->success, &result);
+    napi_resolve_deferred(env, ctx->deferred, result);
+    napi_delete_async_work(env, ctx->work);
+    delete ctx;
+}
+
+static napi_value StartVmAsync(napi_env env, napi_callback_info info) {
+    const auto entryTime = std::chrono::steady_clock::now();
+    OH_LOG_Print(LOG_APP, LOG_ERROR, LOG_DOMAIN, "QEMU_START", ">>> StartVmAsync 函数入口 <<<");
+    HilogPrint("QEMU: StartVmAsync function called!");
+
+    VMConfig config;
+    if (!ParseAndValidateStartVmConfig(env, info, config)) {
+        return nullptr;
+    }
+
+    napi_value promise;
+    napi_deferred deferred;
+    if (napi_create_promise(env, &deferred, &promise) != napi_ok) {
+        SetLastError(VmStartError::INIT_FAILED, "async_promise", "Failed to create startup Promise",
+                     config.name, config.logPath);
+        napi_throw_error(env, nullptr, "Failed to create Promise");
+        return nullptr;
+    }
+
+    auto* ctx = new StartVmWorkContext();
+    ctx->deferred = deferred;
+    ctx->config = std::move(config);
+    ctx->dispatchTime = entryTime;
+
+    napi_value workName;
+    napi_create_string_utf8(env, "StartVmAsync", NAPI_AUTO_LENGTH, &workName);
+    if (napi_create_async_work(env, nullptr, workName,
+                               ExecuteStartVmWork, CompleteStartVmWork,
+                               ctx, &ctx->work) != napi_ok) {
+        SetLastError(VmStartError::INIT_FAILED, "async_work", "Failed to create startup async work",
+                     ctx->config.name, ctx->config.logPath);
+        napi_value result;
+        napi_get_boolean(env, false, &result);
+        napi_resolve_deferred(env, deferred, result);
+        delete ctx;
+        return promise;
+    }
+
+    if (napi_queue_async_work(env, ctx->work) != napi_ok) {
+        SetLastError(VmStartError::INIT_FAILED, "async_queue", "Failed to queue startup async work",
+                     ctx->config.name, ctx->config.logPath);
+        napi_value result;
+        napi_get_boolean(env, false, &result);
+        napi_resolve_deferred(env, deferred, result);
+        napi_delete_async_work(env, ctx->work);
+        delete ctx;
+        return promise;
+    }
+
+    const auto dispatchUs = std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now() - entryTime).count();
+    HilogPrint("QEMU: [PERF] StartVmAsync dispatched vm=" + ctx->config.name +
+               " in " + std::to_string(dispatchUs) + "us");
+    return promise;
 }
 
 // The UI can authorize only an existing running generation. Native default deny
@@ -4294,23 +4461,7 @@ static std::string QueryVmStatusViaQmp(const std::string& vmName) {
     return "unknown";
 }
 
-static napi_value GetVmStatus(napi_env env, napi_callback_info info) {
-    size_t argc = 1;
-    napi_value argv[1];
-    napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
-    
-    if (argc < 1) {
-        napi_throw_error(env, nullptr, "Missing VM name parameter");
-        return nullptr;
-    }
-    
-    // 获取VM名称
-    std::string vmName;
-    if (!NapiGetStringUtf8(env, argv[0], vmName)) {
-        napi_throw_error(env, nullptr, "Failed to get VM name");
-        return nullptr;
-    }
-    
+static std::string ResolveVmStatus(const std::string& vmName) {
     std::string status = "stopped";
     {
         std::lock_guard<std::mutex> stateLock(g_vmStateMutex);
@@ -4337,10 +4488,105 @@ static napi_value GetVmStatus(napi_env env, napi_callback_info info) {
             if (state.active && status == "running" && qmpStatus == "paused") status = "paused";
         }
     }
+    return status;
+}
+
+static napi_value GetVmStatus(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value argv[1];
+    napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+    
+    if (argc < 1) {
+        napi_throw_error(env, nullptr, "Missing VM name parameter");
+        return nullptr;
+    }
+    
+    // 获取VM名称
+    std::string vmName;
+    if (!NapiGetStringUtf8(env, argv[0], vmName)) {
+        napi_throw_error(env, nullptr, "Failed to get VM name");
+        return nullptr;
+    }
+
+    const std::string status = ResolveVmStatus(vmName);
 
     napi_value result;
     napi_create_string_utf8(env, status.c_str(), NAPI_AUTO_LENGTH, &result);
     return result;
+}
+
+struct GetVmStatusWorkContext {
+    napi_async_work work = nullptr;
+    napi_deferred deferred = nullptr;
+    std::string vmName;
+    std::string status = "unknown";
+};
+
+static void ExecuteGetVmStatusWork(napi_env env, void* data) {
+    (void)env;
+    auto* ctx = static_cast<GetVmStatusWorkContext*>(data);
+    ctx->status = ResolveVmStatus(ctx->vmName);
+}
+
+static void CompleteGetVmStatusWork(napi_env env, napi_status status, void* data) {
+    auto* ctx = static_cast<GetVmStatusWorkContext*>(data);
+    const std::string& resolved = (status == napi_ok) ? ctx->status : std::string("unknown");
+    napi_value result;
+    napi_create_string_utf8(env, resolved.c_str(), NAPI_AUTO_LENGTH, &result);
+    napi_resolve_deferred(env, ctx->deferred, result);
+    napi_delete_async_work(env, ctx->work);
+    delete ctx;
+}
+
+static napi_value GetVmStatusAsync(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value argv[1];
+    napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+
+    if (argc < 1) {
+        napi_throw_error(env, nullptr, "Missing VM name parameter");
+        return nullptr;
+    }
+
+    std::string vmName;
+    if (!NapiGetStringUtf8(env, argv[0], vmName)) {
+        napi_throw_error(env, nullptr, "Failed to get VM name");
+        return nullptr;
+    }
+
+    napi_value promise;
+    napi_deferred deferred;
+    if (napi_create_promise(env, &deferred, &promise) != napi_ok) {
+        napi_throw_error(env, nullptr, "Failed to create Promise");
+        return nullptr;
+    }
+
+    auto* ctx = new GetVmStatusWorkContext();
+    ctx->deferred = deferred;
+    ctx->vmName = std::move(vmName);
+
+    napi_value workName;
+    napi_create_string_utf8(env, "GetVmStatusAsync", NAPI_AUTO_LENGTH, &workName);
+    if (napi_create_async_work(env, nullptr, workName,
+                               ExecuteGetVmStatusWork, CompleteGetVmStatusWork,
+                               ctx, &ctx->work) != napi_ok) {
+        napi_value result;
+        napi_create_string_utf8(env, "unknown", NAPI_AUTO_LENGTH, &result);
+        napi_resolve_deferred(env, deferred, result);
+        delete ctx;
+        return promise;
+    }
+
+    if (napi_queue_async_work(env, ctx->work) != napi_ok) {
+        napi_value result;
+        napi_create_string_utf8(env, "unknown", NAPI_AUTO_LENGTH, &result);
+        napi_resolve_deferred(env, deferred, result);
+        napi_delete_async_work(env, ctx->work);
+        delete ctx;
+        return promise;
+    }
+
+    return promise;
 }
 
 // Return the last stable startup/runtime diagnostic without throwing so ArkTS
@@ -4496,6 +4742,81 @@ static napi_value TakeScreenshot(napi_env env, napi_callback_info info) {
     napi_value result;
     napi_get_boolean(env, success, &result);
     return result;
+}
+
+struct TakeScreenshotWorkContext {
+    napi_async_work work = nullptr;
+    napi_deferred deferred = nullptr;
+    std::string vmName;
+    std::string outputPath;
+    bool success = false;
+};
+
+static void ExecuteTakeScreenshotWork(napi_env env, void* data) {
+    (void)env;
+    auto* ctx = static_cast<TakeScreenshotWorkContext*>(data);
+    ctx->success = TakeScreenshotViaQmp(ctx->vmName, ctx->outputPath);
+}
+
+static void CompleteTakeScreenshotWork(napi_env env, napi_status status, void* data) {
+    auto* ctx = static_cast<TakeScreenshotWorkContext*>(data);
+    napi_value result;
+    napi_get_boolean(env, status == napi_ok && ctx->success, &result);
+    napi_resolve_deferred(env, ctx->deferred, result);
+    napi_delete_async_work(env, ctx->work);
+    delete ctx;
+}
+
+static napi_value TakeScreenshotAsync(napi_env env, napi_callback_info info) {
+    size_t argc = 2;
+    napi_value argv[2];
+    napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+
+    if (argc < 2) {
+        napi_throw_error(env, nullptr, "Missing parameters: vmName, outputPath");
+        return nullptr;
+    }
+
+    std::string vmName, outputPath;
+    if (!NapiGetStringUtf8(env, argv[0], vmName) || !NapiGetStringUtf8(env, argv[1], outputPath)) {
+        napi_throw_error(env, nullptr, "Failed to get string parameters");
+        return nullptr;
+    }
+
+    napi_value promise;
+    napi_deferred deferred;
+    if (napi_create_promise(env, &deferred, &promise) != napi_ok) {
+        napi_throw_error(env, nullptr, "Failed to create Promise");
+        return nullptr;
+    }
+
+    auto* ctx = new TakeScreenshotWorkContext();
+    ctx->deferred = deferred;
+    ctx->vmName = std::move(vmName);
+    ctx->outputPath = std::move(outputPath);
+
+    napi_value workName;
+    napi_create_string_utf8(env, "TakeScreenshotAsync", NAPI_AUTO_LENGTH, &workName);
+    if (napi_create_async_work(env, nullptr, workName,
+                               ExecuteTakeScreenshotWork, CompleteTakeScreenshotWork,
+                               ctx, &ctx->work) != napi_ok) {
+        napi_value result;
+        napi_get_boolean(env, false, &result);
+        napi_resolve_deferred(env, deferred, result);
+        delete ctx;
+        return promise;
+    }
+
+    if (napi_queue_async_work(env, ctx->work) != napi_ok) {
+        napi_value result;
+        napi_get_boolean(env, false, &result);
+        napi_resolve_deferred(env, deferred, result);
+        napi_delete_async_work(env, ctx->work);
+        delete ctx;
+        return promise;
+    }
+
+    return promise;
 }
 
 // 创建RDP客户端
@@ -5821,12 +6142,14 @@ static napi_value Init(napi_env env, napi_value exports) {
         { "enableJit", 0, EnableJit, 0, 0, 0, napi_default, 0 },
         { "kvmSupported", 0, KvmSupported, 0, 0, 0, napi_default, 0 },
         { "startVm", 0, StartVm, 0, 0, 0, napi_default, 0 },
+        { "startVmAsync", 0, StartVmAsync, 0, 0, 0, napi_default, 0 },
         { "stopVm", 0, StopVm, 0, 0, 0, napi_default, 0 },
         { "getMicrophoneSession", 0, GetMicrophoneSession, 0, 0, 0, napi_default, 0 },
         { "setMicrophoneEnabled", 0, SetMicrophoneEnabled, 0, 0, 0, napi_default, 0 },
         { "getMicrophoneStatus", 0, GetMicrophoneStatus, 0, 0, 0, napi_default, 0 },
         { "getVmLogs", 0, GetVmLogs, 0, 0, 0, napi_default, 0 },
         { "getVmStatus", 0, GetVmStatus, 0, 0, 0, napi_default, 0 },
+        { "getVmStatusAsync", 0, GetVmStatusAsync, 0, 0, 0, napi_default, 0 },
         { "getLastError", 0, GetLastError, 0, 0, 0, napi_default, 0 },
         { "checkCoreLib", 0, CheckCoreLib, 0, 0, 0, napi_default, 0 },
         { "getDeviceCapabilities", 0, GetDeviceCapabilities, 0, 0, 0, napi_default, 0 },
@@ -5867,6 +6190,7 @@ static napi_value Init(napi_env env, napi_value exports) {
         { "setConsoleCallback", 0, SetConsoleCallback, 0, 0, 0, napi_default, 0 },
         // QMP screendump（VNC 替代方案）
         { "takeScreenshot", 0, TakeScreenshot, 0, 0, 0, napi_default, 0 },
+        { "takeScreenshotAsync", 0, TakeScreenshotAsync, 0, 0, 0, napi_default, 0 },
         // Disk tools (qemu-img / built-in qcow2 create)
         { "qemuImgCreateDisk", 0, QemuImgCreateDisk, 0, 0, 0, napi_default, 0 },
         { "qemuImgResizeDisk", 0, QemuImgResizeDisk, 0, 0, 0, napi_default, 0 },

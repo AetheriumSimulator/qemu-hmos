@@ -37,13 +37,16 @@ interface NativeQemuModule {
   setDeviceInfo?: (deviceType: number, model: string) => void
   kvmSupported?: () => boolean
   startVm: (config: NativeVmConfig) => boolean
+  startVmAsync?: (config: NativeVmConfig) => Promise<boolean>
   stopVm?: (name: string) => boolean
   getVmStatus?: (name: string) => string
+  getVmStatusAsync?: (name: string) => Promise<string>
   getLastError?: () => QemuLastError
   writeToVmConsole?: (data: string) => void
   setConsoleCallback?: (callback: (data: string) => void) => void
   // 通过 QMP screendump 获取 VM 截图
   takeScreenshot?: (vmName: string, outputPath: string) => boolean
+  takeScreenshotAsync?: (vmName: string, outputPath: string) => Promise<boolean>
 }
 
 interface QemuLastError {
@@ -412,7 +415,9 @@ export class QemuVMManager {
             networkDevice: vmConfig.networkDevice,
             audioDevice: vmConfig.audioDevice
           }
-          const success: boolean = native.startVm(nativeConfig)
+          const success: boolean = typeof native.startVmAsync === 'function'
+            ? await native.startVmAsync(nativeConfig)
+            : native.startVm(nativeConfig)
 
           if (!success) {
             const diagnostic = native.getLastError?.()
@@ -833,6 +838,9 @@ export class QemuVMManager {
   async takeScreenshot(vmName: string, outputPath: string): Promise<boolean> {
     try {
       const native = await this.ensureNative()
+      if (typeof native.takeScreenshotAsync === 'function') {
+        return await native.takeScreenshotAsync(vmName, outputPath)
+      }
       if (native.takeScreenshot) {
         return native.takeScreenshot(vmName, outputPath)
       }

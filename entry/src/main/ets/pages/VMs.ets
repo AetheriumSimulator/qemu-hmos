@@ -113,7 +113,9 @@ struct VMsPage {
         nographic: false
       } as const;
       
-      const success = qemu.startVm(vmConfig);
+      const success = typeof qemu.startVmAsync === 'function'
+        ? await qemu.startVmAsync(vmConfig)
+        : qemu.startVm(vmConfig);
       if (success) {
         const newVm: VmMeta = {
           id: Date.now().toString(),
@@ -164,13 +166,13 @@ struct VMsPage {
     }, 2000);
   }
 
-  private startVM(vm: VmMeta) {
+  private async startVM(vm: VmMeta): Promise<void> {
     try {
       // 读取存储的配置，缺省时给安全默认值
       const cpu = vm.cpuCount && vm.cpuCount > 0 ? vm.cpuCount : 2;
       const mem = vm.memoryMB && vm.memoryMB > 0 ? vm.memoryMB : 2048;
       const disk = vm.diskSizeGB && vm.diskSizeGB > 0 ? vm.diskSizeGB : 32;
-      const success = qemu.startVm({
+      const vmConfig = {
         name: vm.name,
         isoPath: vm.isoPath,
         diskSizeGB: disk,
@@ -179,7 +181,10 @@ struct VMsPage {
         accel: qemu.kvmSupported() ? 'kvm' : 'tcg',
         display: 'vnc=:1,websocket=5701',
         nographic: false
-      });
+      };
+      const success = typeof qemu.startVmAsync === 'function'
+        ? await qemu.startVmAsync(vmConfig)
+        : qemu.startVm(vmConfig);
       if (success) {
         vm.status = 'running';
         this.saveVms();

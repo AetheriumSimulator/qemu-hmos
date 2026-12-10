@@ -66,8 +66,12 @@ interface QemuModule {
   enableJit: () => boolean
   kvmSupported: () => boolean
   startVm: (config: object) => boolean
+  startVmAsync?: (config: object) => Promise<boolean>
   stopVm: (name: string) => boolean
   getVmStatus?: (name: string) => string
+  getVmStatusAsync?: (name: string) => Promise<string>
+  takeScreenshot?: (vmName: string, outputPath: string) => boolean
+  takeScreenshotAsync?: (vmName: string, outputPath: string) => Promise<boolean>
   getVmLogs: (name: string, startLine?: number) => string[]
   getLastError?: () => QemuLastError
   checkCoreLib?: () => CoreDiag
@@ -250,6 +254,9 @@ struct Index {
   @State previewError: string = ''
   private previewTimerId: number = -1
   private statusTimerId: number = -1
+  private statusPollingInFlight: boolean = false
+  private previewInFlight: boolean = false
+  private isPageDestroyed: boolean = false
   private readonly PREVIEW_INTERVAL: number = 2000  // 每 2 秒刷新一次预览
   
   // 设置项
@@ -277,11 +284,13 @@ struct Index {
 
   // ========== 生命周期 ==========
   aboutToAppear(): void {
+    this.isPageDestroyed = false
     MicrophoneManager.getInstance().pageVisible(getContext(this) as common.UIAbilityContext, true)
     this.setupImmersive()
     // initStore 是异步的：完成后再启动状态轮询，保证“安装模式打开新窗口”时主窗口也能看到状态变化
     this.initStore().then(() => {
-      this.refreshVmStatusesOnce()
+      if (this.isPageDestroyed) return
+      void this.refreshVmStatusesOnce()
       this.startStatusTimer()
     }).catch((_e: Error) => {
       // initStore 内部已有日志
@@ -290,6 +299,17 @@ struct Index {
     this.loadCapabilities()
     this.detectKvmCandidateDevice()
     this.startPreviewTimer()
+  }
+
+  onPageShow(): void {
+    if (this.isPageDestroyed) return
+    this.startStatusTimer()
+    this.startPreviewTimer()
+  }
+
+  onPageHide(): void {
+    this.stopPreviewTimer()
+    this.stopStatusTimer()
   }
 
   private async initVncSettings(): Promise<void> {
@@ -319,6 +339,7 @@ struct Index {
   }
   
   aboutToDisappear(): void {
+    this.isPageDestroyed = true
     MicrophoneManager.getInstance().pageVisible(getContext(this) as common.UIAbilityContext, false)
     this.stopPreviewTimer()
     this.stopStatusTimer()
@@ -361,54 +382,83 @@ struct Index {
   }
 
   private async refreshVmStatusesOnce(): Promise<void> {
+    if (this.statusPollingInFlight || this.isPageDestroyed) return
+    this.statusPollingInFlight = true
+    let changed = false
     try {
-      if (!qemuModule?.getVmStatus) return
-      let changed = false
-      for (const vm of this.vms) {
+      const hasAsync = typeof qemuModule?.getVmStatusAsync === 'function'
+      const hasSync = typeof qemuModule?.getVmStatus === 'function'
+      if (!hasAsync && !hasSync) return
+      const snapshot = [...this.vms]
+      for (const vm of snapshot) {
+        if (this.isPageDestroyed) return
         let live = ''
         try {
-          live = String(qemuModule.getVmStatus(vm.name))
+          if (hasAsync) {
+            live = String(await qemuModule!.getVmStatusAsync!(vm.name))
+          } else {
+            live = String(qemuModule!.getVmStatus!(vm.name))
+          }
         } catch (_) {
           live = ''
         }
+        if (this.isPageDestroyed) return
         if (!live) continue
         // 兼容 native 可能返回的 shutdown
         const normalized = (live === 'shutdown') ? 'stopped' : live
         const allowed: VMStatus[] = ['creating', 'preparing', 'starting', 'running', 'stopping', 'stopped', 'failed', 'paused', 'backup']
         if (!allowed.includes(normalized as VMStatus)) continue
-        if (vm.status !== (normalized as VMStatus)) {
-          vm.status = normalized as VMStatus
+        const currentVm = this.vms.find((item: VMMeta): boolean => item.name === vm.name)
+        if (!currentVm) continue
+        if (currentVm.status !== (normalized as VMStatus)) {
+          currentVm.status = normalized as VMStatus
           changed = true
         }
       }
-      if (changed) {
+    } catch (e) {
+      hilog.warn(0x0000, 'INDEX', '刷新 VM 状态失败: %{public}s', (e as Error).message)
+    } finally {
+      this.statusPollingInFlight = false
+    }
+    if (changed && !this.isPageDestroyed) {
+      try {
         // 重要：vms 是 @State 数组，元素是 class 实例。仅修改字段可能不会触发 UI 刷新，
         // 这里通过重新赋值数组来强制触发渲染更新。
         this.vms = [...this.vms]
         await this.saveAllVMs()
+      } catch (e) {
+        hilog.warn(0x0000, 'INDEX', '保存 VM 状态失败: %{public}s', (e as Error).message)
       }
-    } catch (e) {
-      hilog.warn(0x0000, 'INDEX', '刷新 VM 状态失败: %{public}s', (e as Error).message)
     }
   }
   
   // 刷新选中 VM 的屏幕预览
   private async refreshPreview(): Promise<void> {
+    if (this.previewInFlight || this.isPageDestroyed) return
     const selectedVm = this.getSelectedVM()
     if (!selectedVm || selectedVm.status !== 'running') {
       this.previewImagePath = ''
       return
     }
-    
+    const targetVmId = selectedVm.id
+    const targetVmName = selectedVm.name
+
+    this.previewInFlight = true
     try {
       this.previewLoading = true
       this.previewError = ''
       
       // 构建截图输出路径
-      const screenshotPath = `/data/storage/el2/base/haps/entry/files/vms/${selectedVm.name}/preview.ppm`
+      const screenshotPath = `/data/storage/el2/base/haps/entry/files/vms/${targetVmName}/preview.ppm`
       
       // 调用 QMP screendump
-      const success = await QemuVMManager.getInstance().takeScreenshot(selectedVm.name, screenshotPath)
+      const success = await QemuVMManager.getInstance().takeScreenshot(targetVmName, screenshotPath)
+
+      if (this.isPageDestroyed) return
+      const currentSelected = this.getSelectedVM()
+      if (!currentSelected || currentSelected.id !== targetVmId || currentSelected.name !== targetVmName || currentSelected.status !== 'running') {
+        return
+      }
       
       if (success) {
         // 添加时间戳强制刷新图片
@@ -418,10 +468,13 @@ struct Index {
         this.previewError = '截图失败'
       }
     } catch (e) {
-      this.previewError = (e as Error).message
-      hilog.error(0x0000, 'INDEX', '预览截图异常: %{public}s', this.previewError)
+      if (!this.isPageDestroyed) {
+        this.previewError = (e as Error).message
+        hilog.error(0x0000, 'INDEX', '预览截图异常: %{public}s', this.previewError)
+      }
     } finally {
       this.previewLoading = false
+      this.previewInFlight = false
     }
   }
 
@@ -1413,7 +1466,11 @@ struct Index {
         // 停止失败时不要假装已关机，尽量恢复真实状态
         let live = ''
         try {
-          if (qemuModule?.getVmStatus) live = String(qemuModule.getVmStatus(vm.name))
+          if (typeof qemuModule?.getVmStatusAsync === 'function') {
+            live = String(await qemuModule.getVmStatusAsync(vm.name))
+          } else if (qemuModule?.getVmStatus) {
+            live = String(qemuModule.getVmStatus(vm.name))
+          }
         } catch (_) {
           live = ''
         }
