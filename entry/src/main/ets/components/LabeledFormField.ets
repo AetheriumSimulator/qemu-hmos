@@ -8,6 +8,8 @@
  * Compatible with HarmonyOS SDK 5.0.5(17) and 5.1.0(18).
  */
 
+import { AccessibleAttributeModifier } from '../common/TouchTarget'
+
 @Component
 export struct LabeledFormField {
   // Required persistent visible label
@@ -98,7 +100,11 @@ export struct LabeledFormField {
     .width('100%')
     .margin({ bottom: this.bottomMargin })
     .accessibilityGroup(this.groupAccessibility)
-    .accessibilityText(this.groupAccessibility ? this.label : '')
-    .accessibilityDescription(this.description)
+    .attributeModifier(
+      new AccessibleAttributeModifier(
+        this.groupAccessibility ? this.label : '',
+        this.description
+      )
+    )
   }
 }

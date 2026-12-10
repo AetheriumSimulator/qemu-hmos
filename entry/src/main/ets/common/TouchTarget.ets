@@ -119,3 +119,55 @@ export class ExpandedHitAreaModifier implements AttributeModifier<CommonAttribut
     })
   }
 }
+
+/**
+ * Safely applies accessibilityText for ResourceStr values, disambiguating
+ * the separate (value: string) and (text: Resource) overloads in SDK 5.1.0(18).
+ */
+export function applyAccessibilityText(instance: CommonAttribute, text: ResourceStr): void {
+  if (typeof text === 'string') {
+    instance.accessibilityText(text)
+  } else {
+    instance.accessibilityText(text)
+  }
+}
+
+/**
+ * Safely applies accessibilityDescription for ResourceStr values, disambiguating
+ * the separate (value: string) and (description: Resource) overloads in SDK 5.1.0(18).
+ */
+export function applyAccessibilityDescription(instance: CommonAttribute, description: ResourceStr): void {
+  if (typeof description === 'string') {
+    instance.accessibilityDescription(description)
+  } else {
+    instance.accessibilityDescription(description)
+  }
+}
+
+/**
+ * Applies accessibilityText and optional accessibilityDescription for ResourceStr values,
+ * optionally composing an underlying touch-target AttributeModifier.
+ */
+export class AccessibleAttributeModifier implements AttributeModifier<CommonAttribute> {
+  private label: ResourceStr
+  private description: ResourceStr
+  private baseModifier?: AttributeModifier<CommonAttribute>
+
+  constructor(
+    label: ResourceStr,
+    description: ResourceStr = '',
+    baseModifier?: AttributeModifier<CommonAttribute>
+  ) {
+    this.label = label
+    this.description = description
+    this.baseModifier = baseModifier
+  }
+
+  applyNormalAttribute(instance: CommonAttribute): void {
+    if (this.baseModifier !== undefined && this.baseModifier.applyNormalAttribute !== undefined) {
+      this.baseModifier.applyNormalAttribute(instance)
+    }
+    applyAccessibilityText(instance, this.label)
+    applyAccessibilityDescription(instance, this.description)
+  }
+}

@@ -423,7 +423,7 @@ export struct VMCreateWizard {
               SymbolGlyph($r('sys.symbol.gearshape')).fontSize(24).fontColor([arch.supported ? $r('app.color.accent') : $r('app.color.text_tertiary')]).margin({ right: 12 }).accessibilityLevel('no')
               Text(arch.name)
                 .fontSize(16)
-                .fontWeight(this.selectedArch === arch.id ? FontWeight.SemiBold : FontWeight.Normal)
+                .fontWeight(this.selectedArch === arch.id ? FontWeight.Bold : FontWeight.Normal)
                 .fontColor(arch.supported ? $r('app.color.text_primary') : $r('app.color.text_tertiary'))
                 .layoutWeight(1)
               if (this.selectedArch === arch.id) {
@@ -479,7 +479,7 @@ export struct VMCreateWizard {
               Column() {
                 Text(machine.name)
                   .fontSize(16)
-                  .fontWeight(this.selectedMachine === machine.id ? FontWeight.SemiBold : FontWeight.Normal)
+                  .fontWeight(this.selectedMachine === machine.id ? FontWeight.Bold : FontWeight.Normal)
                   .fontColor($r('app.color.text_primary'))
                 Text(machine.desc).fontSize(12).fontColor($r('app.color.text_tertiary')).margin({ top: 2 })
               }.alignItems(HorizontalAlign.Start).layoutWeight(1)
@@ -532,7 +532,7 @@ export struct VMCreateWizard {
               Column() {
                 Text(display.name)
                   .fontSize(16)
-                  .fontWeight(this.selectedDisplay === display.id ? FontWeight.SemiBold : FontWeight.Normal)
+                  .fontWeight(this.selectedDisplay === display.id ? FontWeight.Bold : FontWeight.Normal)
                   .fontColor($r('app.color.text_primary'))
                 Text(display.desc).fontSize(12).fontColor($r('app.color.text_tertiary')).margin({ top: 2 })
               }.alignItems(HorizontalAlign.Start).layoutWeight(1)
@@ -569,7 +569,7 @@ export struct VMCreateWizard {
               Column() {
                 Text(network.name)
                   .fontSize(16)
-                  .fontWeight(this.selectedNetwork === network.id ? FontWeight.SemiBold : FontWeight.Normal)
+                  .fontWeight(this.selectedNetwork === network.id ? FontWeight.Bold : FontWeight.Normal)
                   .fontColor($r('app.color.text_primary'))
                 Text(network.desc).fontSize(12).fontColor($r('app.color.text_tertiary')).margin({ top: 2 })
               }.alignItems(HorizontalAlign.Start).layoutWeight(1)
@@ -606,7 +606,7 @@ export struct VMCreateWizard {
               Column() {
                 Text(audio.name)
                   .fontSize(16)
-                  .fontWeight(this.selectedAudio === audio.id ? FontWeight.SemiBold : FontWeight.Normal)
+                  .fontWeight(this.selectedAudio === audio.id ? FontWeight.Bold : FontWeight.Normal)
                   .fontColor($r('app.color.text_primary'))
                 Text(audio.desc).fontSize(12).fontColor($r('app.color.text_tertiary')).margin({ top: 2 })
               }.alignItems(HorizontalAlign.Start).layoutWeight(1)
@@ -763,7 +763,7 @@ export struct VMCreateWizard {
                 .accessibilityLevel('no')
               Text(os.name)
                 .fontSize(16)
-                .fontWeight(this.selectedOS === os.id ? FontWeight.SemiBold : FontWeight.Normal)
+                .fontWeight(this.selectedOS === os.id ? FontWeight.Bold : FontWeight.Normal)
                 .fontColor($r('app.color.text_primary'))
                 .layoutWeight(1)
               if (this.selectedOS === os.id) {

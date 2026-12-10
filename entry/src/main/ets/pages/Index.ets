@@ -3342,7 +3342,7 @@ struct Index {
             .attributeModifier(new MinTouchTargetModifier())
             .enabled(!!this.getSelectedVM()!.config.isoPath)
             .onClick(() => { this.ejectIso(this.getSelectedVM()!) })
-        }.width('100%').minHeight(56).padding({ left: 12, right: 12, top: 6, bottom: 6 }).backgroundColor($r('app.color.sidebar_background')).borderRadius(10).margin({ bottom: 16 })
+        }.width('100%').constraintSize({ minHeight: 56 }).padding({ left: 12, right: 12, top: 6, bottom: 6 }).backgroundColor($r('app.color.sidebar_background')).borderRadius(10).margin({ bottom: 16 })
         
         // 高级设置
         Text('高级').fontSize(13).fontColor($r('app.color.text_secondary')).fontWeight(FontWeight.Medium).margin({ bottom: 12 }).width('100%')
@@ -3413,7 +3413,7 @@ struct Index {
                 Column() {
                   Text(vm.name)
                     .fontSize(15)
-                    .fontWeight(this.shortcutSelectedVmId === vm.id ? FontWeight.SemiBold : FontWeight.Normal)
+                    .fontWeight(this.shortcutSelectedVmId === vm.id ? FontWeight.Bold : FontWeight.Normal)
                     .fontColor(this.shortcutSelectedVmId === vm.id ? $r('app.color.accent') : $r('app.color.text_primary'))
                   Row() {
                     Circle().width(8).height(8).fill(vm.status === 'running' ? '#34C759' : $r('app.color.text_tertiary')).margin({ right: 6 }).accessibilityLevel('no')

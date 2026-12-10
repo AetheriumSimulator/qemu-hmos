@@ -12,7 +12,11 @@
  */
 
 import { KeyCode } from '@kit.InputKit'
-import { STANDARD_TOUCH_TARGET, MinTouchTargetModifier } from '../common/TouchTarget'
+import {
+  STANDARD_TOUCH_TARGET,
+  MinTouchTargetModifier,
+  AccessibleAttributeModifier
+} from '../common/TouchTarget'
 export { AccessibleIconButton } from './AccessibleIconButton'
 
 /**
@@ -74,14 +78,18 @@ export struct AccessibleActionContainer {
         width: this.isFocused ? 2 : this.containerBorderWidth,
         color: this.isFocused ? $r('app.color.focus_ring') : this.containerBorderColor
       })
-      .attributeModifier(new MinTouchTargetModifier(STANDARD_TOUCH_TARGET, this.minHeight))
+      .attributeModifier(
+        new AccessibleAttributeModifier(
+          this.label,
+          this.description,
+          new MinTouchTargetModifier(STANDARD_TOUCH_TARGET, this.minHeight)
+        )
+      )
       .id(this.controlId.length > 0 ? this.controlId : undefined)
       .enabled(this.isEnabled)
       .focusable(this.isEnabled)
       .focusOnTouch(true)
       .accessibilityGroup(true)
-      .accessibilityText(this.label)
-      .accessibilityDescription(this.description)
       .accessibilitySelected(this.isSelected)
       .hoverEffect(HoverEffect.Highlight)
       .onFocus((): void => {
@@ -117,14 +125,18 @@ export struct AccessibleActionContainer {
         width: this.isFocused ? 2 : this.containerBorderWidth,
         color: this.isFocused ? $r('app.color.focus_ring') : this.containerBorderColor
       })
-      .attributeModifier(new MinTouchTargetModifier(STANDARD_TOUCH_TARGET, this.minHeight))
+      .attributeModifier(
+        new AccessibleAttributeModifier(
+          this.label,
+          this.description,
+          new MinTouchTargetModifier(STANDARD_TOUCH_TARGET, this.minHeight)
+        )
+      )
       .id(this.controlId.length > 0 ? this.controlId : undefined)
       .enabled(this.isEnabled)
       .focusable(this.isEnabled)
       .focusOnTouch(true)
       .accessibilityGroup(true)
-      .accessibilityText(this.label)
-      .accessibilityDescription(this.description)
       .accessibilitySelected(this.isSelected)
       .hoverEffect(HoverEffect.Highlight)
       .onFocus((): void => {
@@ -209,11 +221,16 @@ export struct AccessibleTabItem {
       .height(60)
       .padding({ left: 2, right: 6 })
       .alignItems(VerticalAlign.Center)
-      .attributeModifier(new MinTouchTargetModifier(STANDARD_TOUCH_TARGET, STANDARD_TOUCH_TARGET))
+      .attributeModifier(
+        new AccessibleAttributeModifier(
+          this.label,
+          '',
+          new MinTouchTargetModifier(STANDARD_TOUCH_TARGET, STANDARD_TOUCH_TARGET)
+        )
+      )
       .focusable(true)
       .focusOnTouch(true)
       .accessibilityGroup(true)
-      .accessibilityText(this.label)
       .accessibilitySelected(this.isSelected)
       .hoverEffect(HoverEffect.Highlight)
       .onFocus((): void => {
@@ -266,11 +283,16 @@ export struct AccessibleTabItem {
       .height('100%')
       .justifyContent(FlexAlign.Center)
       .alignItems(HorizontalAlign.Center)
-      .attributeModifier(new MinTouchTargetModifier(STANDARD_TOUCH_TARGET, STANDARD_TOUCH_TARGET))
+      .attributeModifier(
+        new AccessibleAttributeModifier(
+          this.label,
+          '',
+          new MinTouchTargetModifier(STANDARD_TOUCH_TARGET, STANDARD_TOUCH_TARGET)
+        )
+      )
       .focusable(true)
       .focusOnTouch(true)
       .accessibilityGroup(true)
-      .accessibilityText(this.label)
       .accessibilitySelected(this.isSelected)
       .hoverEffect(HoverEffect.Highlight)
       .onFocus((): void => {

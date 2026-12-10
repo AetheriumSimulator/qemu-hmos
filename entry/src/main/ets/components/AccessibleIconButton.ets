@@ -12,7 +12,8 @@
 import {
   STANDARD_TOUCH_TARGET,
   MinTouchTargetModifier,
-  ExpandedHitAreaModifier
+  ExpandedHitAreaModifier,
+  AccessibleAttributeModifier
 } from '../common/TouchTarget'
 
 @Component
@@ -109,23 +110,25 @@ export struct AccessibleIconButton {
         color: $r('app.color.focus_ring')
       })
       .attributeModifier(
-        this.useResponseRegion
-          ? new ExpandedHitAreaModifier(
-              this.visualSize,
-              this.visualSize,
-              this.getEffectiveTouchWidth(),
-              this.getEffectiveTouchHeight()
-            )
-          : new MinTouchTargetModifier(
-              this.getEffectiveTouchWidth(),
-              this.getEffectiveTouchHeight()
-            )
+        new AccessibleAttributeModifier(
+          this.label,
+          this.description,
+          this.useResponseRegion
+            ? new ExpandedHitAreaModifier(
+                this.visualSize,
+                this.visualSize,
+                this.getEffectiveTouchWidth(),
+                this.getEffectiveTouchHeight()
+              )
+            : new MinTouchTargetModifier(
+                this.getEffectiveTouchWidth(),
+                this.getEffectiveTouchHeight()
+              )
+        )
       )
       .enabled(this.isEnabled)
       .focusable(this.isEnabled)
       .focusOnTouch(true)
-      .accessibilityText(this.label)
-      .accessibilityDescription(this.description)
       .accessibilitySelected(this.isSelected === true)
       .onFocus((): void => {
         this.isFocused = true
@@ -156,23 +159,25 @@ export struct AccessibleIconButton {
         color: $r('app.color.focus_ring')
       })
       .attributeModifier(
-        this.useResponseRegion
-          ? new ExpandedHitAreaModifier(
-              this.visualSize,
-              this.visualSize,
-              this.getEffectiveTouchWidth(),
-              this.getEffectiveTouchHeight()
-            )
-          : new MinTouchTargetModifier(
-              this.getEffectiveTouchWidth(),
-              this.getEffectiveTouchHeight()
-            )
+        new AccessibleAttributeModifier(
+          this.label,
+          this.description,
+          this.useResponseRegion
+            ? new ExpandedHitAreaModifier(
+                this.visualSize,
+                this.visualSize,
+                this.getEffectiveTouchWidth(),
+                this.getEffectiveTouchHeight()
+              )
+            : new MinTouchTargetModifier(
+                this.getEffectiveTouchWidth(),
+                this.getEffectiveTouchHeight()
+              )
+        )
       )
       .enabled(this.isEnabled)
       .focusable(this.isEnabled)
       .focusOnTouch(true)
-      .accessibilityText(this.label)
-      .accessibilityDescription(this.description)
       .accessibilitySelected(this.isSelected === true)
       .onFocus((): void => {
         this.isFocused = true

@@ -4,7 +4,7 @@
  * Replaces color-only quick-select capsule buttons with:
  * - Leading `sys.symbol.checkmark` icon when selected (non-color cue)
  * - 2vp `selection_border` when selected vs 1vp `divider` when unselected
- * - `FontWeight.SemiBold` text weight when selected
+ * - `FontWeight.Bold` text weight when selected
  * - >= 44vp touch target height via MinTouchTargetModifier
  * - Visible focus ring and `.accessibilitySelected(this.isSelected)`
  *
@@ -37,7 +37,7 @@ export struct SelectableChip {
         }
         Text(this.label)
           .fontSize(14)
-          .fontWeight(this.isSelected ? FontWeight.SemiBold : FontWeight.Normal)
+          .fontWeight(this.isSelected ? FontWeight.Bold : FontWeight.Normal)
           .fontColor(this.isSelected ? $r('app.color.selection_border') : $r('app.color.text_primary'))
       }
       .padding({ left: 14, right: 14 })
