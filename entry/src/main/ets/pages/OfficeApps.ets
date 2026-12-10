@@ -1,6 +1,9 @@
 import hilog from '@ohos.hilog';
 import { OneDriveManager, type OfficeApp, type OneDriveConfig } from '../utils/OneDriveManager';
 import { NetworkManager } from '../utils/NetworkManager';
+import { AccessibleIconButton } from '../components/AccessibleIconButton';
+import { LabeledFormField } from '../components/LabeledFormField';
+import { MinTouchTargetModifier, STANDARD_TOUCH_TARGET } from '../common/TouchTarget';
 
 @Entry
 @Component
@@ -164,39 +167,46 @@ struct OfficeApps {
           .fontColor('#1A1A1A')
           .layoutWeight(1);
 
-        Button({ type: ButtonType.Circle }) {
-          Image($r('app.media.ic_settings'))
-            .width(20)
-            .height(20)
-        }
-        .width(40)
-        .height(40)
-        .backgroundColor('#F5F5F5')
-        .onClick(() => {
-          this.showConfigDialog = true;
-        });
+        AccessibleIconButton({
+          label: $r('app.string.a11y_office_settings'),
+          iconImage: $r('app.media.ic_settings'),
+          iconSize: 20,
+          visualSize: 40,
+          touchWidth: STANDARD_TOUCH_TARGET,
+          touchHeight: STANDARD_TOUCH_TARGET,
+          isCircle: true,
+          buttonBgColor: '#F5F5F5',
+          onActivate: () => {
+            this.showConfigDialog = true;
+          }
+        })
       }
       .width('100%')
       .padding({ left: 20, right: 20, top: 20, bottom: 20 });
 
       // 虚拟机选择
-      Row() {
-        Text('选择虚拟机:')
-          .fontSize(16)
-          .fontColor('#666666')
-          .margin({ right: 12 });
-
-        Select([
-          { value: 'Win11-ARM' },
-          { value: 'Win11-x64' },
-          { value: 'Ubuntu-ARM' }
-        ])
-          .selected(0)
-          .onSelect((index: number) => {
-            const vms = ['Win11-ARM', 'Win11-x64', 'Ubuntu-ARM'];
-            this.selectedVM = vms[index];
-          })
-          .layoutWeight(1);
+      Column() {
+        LabeledFormField({
+          label: $r('app.string.a11y_office_vm_select'),
+          inline: true,
+          groupAccessibility: false,
+          labelFontSize: 16,
+          labelColor: '#666666',
+          bottomMargin: 0
+        }) {
+          Select([
+            { value: 'Win11-ARM' },
+            { value: 'Win11-x64' },
+            { value: 'Ubuntu-ARM' }
+          ])
+            .selected(0)
+            .accessibilityText($r('app.string.a11y_office_vm_select'))
+            .onSelect((index: number) => {
+              const vms = ['Win11-ARM', 'Win11-x64', 'Ubuntu-ARM'];
+              this.selectedVM = vms[index];
+            })
+            .layoutWeight(1);
+        }
       }
       .width('100%')
       .padding({ left: 20, right: 20, bottom: 20 });
@@ -246,7 +256,8 @@ struct OfficeApps {
               // 应用图标
               Circle({ width: 60, height: 60 })
                 .fill(this.getAppColor(app))
-                .margin({ bottom: 12 });
+                .margin({ bottom: 12 })
+                .accessibilityLevel('no');
 
               // 应用名称
               Text(app.displayName)
@@ -260,11 +271,13 @@ struct OfficeApps {
               // 启动按钮
               Button('启动')
                 .width('100%')
-                .height(32)
+                .height(STANDARD_TOUCH_TARGET)
                 .fontSize(12)
                 .backgroundColor(this.getAppColor(app))
                 .fontColor(Color.White)
-                .borderRadius(16)
+                .borderRadius(22)
+                .attributeModifier(new MinTouchTargetModifier())
+                .accessibilityText(`启动 ${app.displayName}`)
                 .onClick(() => this.startOfficeApp(app));
             }
             .width('100%')
@@ -360,34 +373,42 @@ struct OfficeApps {
             .fontColor('#1A1A1A')
             .layoutWeight(1);
 
-          Button({ type: ButtonType.Circle }) {
-            Text('×')
-              .fontSize(18)
-              .fontColor('#666666')
-          }
-          .width(32)
-          .height(32)
-          .backgroundColor('#F5F5F5')
-          .onClick(() => {
-            this.showConfigDialog = false;
-          });
+          AccessibleIconButton({
+            label: $r('app.string.a11y_close_dialog'),
+            iconText: '×',
+            iconSize: 18,
+            iconColor: '#666666',
+            visualSize: 32,
+            touchWidth: STANDARD_TOUCH_TARGET,
+            touchHeight: STANDARD_TOUCH_TARGET,
+            isCircle: true,
+            useResponseRegion: true,
+            buttonBgColor: '#F5F5F5',
+            onActivate: () => {
+              this.showConfigDialog = false;
+            }
+          })
         }
         .width('100%')
         .margin({ bottom: 24 });
 
         // 集成档位选择
-        Row() {
-          Text('集成档位:')
-            .fontSize(16)
-            .fontColor('#666666')
-            .width(100);
-
+        LabeledFormField({
+          label: '集成档位:',
+          inline: true,
+          labelWidth: 100,
+          groupAccessibility: false,
+          labelFontSize: 16,
+          labelColor: '#666666',
+          bottomMargin: 20
+        }) {
           Select([
             { value: '档位1: 来宾内安装' },
             { value: '档位2: 共享文件夹' },
             { value: '档位3: 高级共享' }
           ])
             .selected((this.oneDriveConfig?.tier || 1) - 1)
+            .accessibilityText('集成档位')
             .onSelect((index: number) => {
               if (this.oneDriveConfig) {
                 this.oneDriveConfig.tier = (index + 1) as 1 | 2 | 3;
@@ -395,44 +416,44 @@ struct OfficeApps {
             })
             .layoutWeight(1);
         }
-        .width('100%')
-        .margin({ bottom: 20 });
 
         // 启用开关
-        Row() {
-          Text('启用 OneDrive:')
-            .fontSize(16)
-            .fontColor('#666666')
-            .width(100);
-
+        LabeledFormField({
+          label: '启用 OneDrive:',
+          inline: true,
+          labelWidth: 100,
+          groupAccessibility: false,
+          labelFontSize: 16,
+          labelColor: '#666666',
+          bottomMargin: 20
+        }) {
           Toggle({ type: ToggleType.Switch, isOn: this.oneDriveConfig?.enabled || false })
+            .accessibilityText('启用 OneDrive')
             .onChange((isOn: boolean) => {
               if (this.oneDriveConfig) {
                 this.oneDriveConfig.enabled = isOn;
               }
             })
-            .layoutWeight(1);
         }
-        .width('100%')
-        .margin({ bottom: 20 });
 
         // 自动安装开关
-        Row() {
-          Text('自动安装:')
-            .fontSize(16)
-            .fontColor('#666666')
-            .width(100);
-
+        LabeledFormField({
+          label: '自动安装:',
+          inline: true,
+          labelWidth: 100,
+          groupAccessibility: false,
+          labelFontSize: 16,
+          labelColor: '#666666',
+          bottomMargin: 24
+        }) {
           Toggle({ type: ToggleType.Switch, isOn: this.oneDriveConfig?.autoInstall || false })
+            .accessibilityText('自动安装')
             .onChange((isOn: boolean) => {
               if (this.oneDriveConfig) {
                 this.oneDriveConfig.autoInstall = isOn;
               }
             })
-            .layoutWeight(1);
         }
-        .width('100%')
-        .margin({ bottom: 24 });
 
         // 保存按钮
         Button('保存配置')

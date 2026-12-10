@@ -43,6 +43,30 @@
     {
       "name": "sidebar_item_selected",
       "value": "#007AFF"
+    },
+    {
+      "name": "selection_surface",
+      "value": "#E0EEFF"
+    },
+    {
+      "name": "selection_border",
+      "value": "#0066CC"
+    },
+    {
+      "name": "focus_ring",
+      "value": "#005FCC"
+    },
+    {
+      "name": "error_surface",
+      "value": "#FDECEC"
+    },
+    {
+      "name": "error_border",
+      "value": "#C62828"
+    },
+    {
+      "name": "error_text",
+      "value": "#B71C1C"
     }
   ]
 }

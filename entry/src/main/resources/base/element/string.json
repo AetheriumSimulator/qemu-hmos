@@ -51,6 +51,182 @@
     {
       "name": "permission_download_reason",
       "value": "需要在下载目录创建应用文件夹，用于导出日志和共享文件"
+    },
+    {
+      "name": "a11y_window_minimize",
+      "value": "最小化窗口"
+    },
+    {
+      "name": "a11y_window_maximize",
+      "value": "最大化窗口"
+    },
+    {
+      "name": "a11y_window_restore",
+      "value": "还原窗口"
+    },
+    {
+      "name": "a11y_window_close",
+      "value": "关闭窗口"
+    },
+    {
+      "name": "a11y_open_command_palette",
+      "value": "打开命令面板，快捷键 Ctrl+Alt+C"
+    },
+    {
+      "name": "a11y_command_palette_search",
+      "value": "搜索虚拟机或输入斜杠执行命令"
+    },
+    {
+      "name": "a11y_sidebar_collapse",
+      "value": "收起侧边栏"
+    },
+    {
+      "name": "a11y_sidebar_expand",
+      "value": "展开侧边栏"
+    },
+    {
+      "name": "a11y_create_vm",
+      "value": "新建虚拟机"
+    },
+    {
+      "name": "a11y_vm_more_actions",
+      "value": "更多虚拟机操作"
+    },
+    {
+      "name": "a11y_vm_start",
+      "value": "启动虚拟机"
+    },
+    {
+      "name": "a11y_vm_refresh_preview",
+      "value": "刷新虚拟机预览画面"
+    },
+    {
+      "name": "a11y_close_sheet",
+      "value": "关闭弹窗"
+    },
+    {
+      "name": "a11y_close_dialog",
+      "value": "关闭对话框"
+    },
+    {
+      "name": "a11y_console_clear",
+      "value": "清空控制台输出"
+    },
+    {
+      "name": "a11y_console_close",
+      "value": "关闭串口控制台窗口"
+    },
+    {
+      "name": "a11y_console_command_input",
+      "value": "串口控制台命令输入框"
+    },
+    {
+      "name": "a11y_vm_list_menu",
+      "value": "打开虚拟机列表菜单"
+    },
+    {
+      "name": "a11y_vm_list_more",
+      "value": "更多虚拟机列表选项"
+    },
+    {
+      "name": "a11y_vm_star",
+      "value": "收藏虚拟机"
+    },
+    {
+      "name": "a11y_vm_unstar",
+      "value": "取消收藏虚拟机"
+    },
+    {
+      "name": "a11y_search_vms",
+      "value": "搜索虚拟机名称"
+    },
+    {
+      "name": "a11y_office_settings",
+      "value": "打开 OneDrive 与 Office 配置"
+    },
+    {
+      "name": "a11y_virtual_keyboard_close",
+      "value": "收起虚拟键盘"
+    },
+    {
+      "name": "a11y_virtual_keyboard_drag",
+      "value": "向下拖动或点击收起虚拟键盘"
+    },
+    {
+      "name": "a11y_selected_state",
+      "value": "已选中"
+    },
+    {
+      "name": "a11y_nav_vms",
+      "value": "虚拟机"
+    },
+    {
+      "name": "a11y_nav_apps",
+      "value": "应用"
+    },
+    {
+      "name": "a11y_nav_mine",
+      "value": "我的"
+    },
+    {
+      "name": "a11y_vm_name_input",
+      "value": "虚拟机名称"
+    },
+    {
+      "name": "a11y_vm_os_select",
+      "value": "操作系统"
+    },
+    {
+      "name": "a11y_vm_iso_input",
+      "value": "ISO 镜像路径（可选）"
+    },
+    {
+      "name": "a11y_vm_disk_slider",
+      "value": "磁盘大小"
+    },
+    {
+      "name": "a11y_vm_memory_slider",
+      "value": "内存大小"
+    },
+    {
+      "name": "a11y_vm_cpu_slider",
+      "value": "CPU 核心数"
+    },
+    {
+      "name": "a11y_vm_no_disk_checkbox",
+      "value": "不需要新建虚拟硬盘"
+    },
+    {
+      "name": "a11y_download_url_input",
+      "value": "下载链接"
+    },
+    {
+      "name": "a11y_download_filename_input",
+      "value": "文件名（可选）"
+    },
+    {
+      "name": "a11y_settings_vnc_port",
+      "value": "原生 VNC 端口 (RFB)"
+    },
+    {
+      "name": "a11y_settings_auto_open_vnc",
+      "value": "创建后自动打开显示"
+    },
+    {
+      "name": "a11y_office_vm_select",
+      "value": "选择目标虚拟机"
+    },
+    {
+      "name": "a11y_office_tier_select",
+      "value": "OneDrive 集成档位"
+    },
+    {
+      "name": "a11y_office_enable_onedrive",
+      "value": "启用 OneDrive 集成"
+    },
+    {
+      "name": "a11y_office_auto_install",
+      "value": "自动安装 Office"
     }
   ]
 }

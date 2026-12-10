@@ -16,9 +16,25 @@ import { StoragePaths } from '../utils/StoragePaths'
 import promptAction from '@ohos.promptAction'
 import type { CoreDiag } from '../types/qemu'
 import { curves } from '@kit.ArkUI'
+import { KeyCode } from '@kit.InputKit'
 import { CustomTitleBar } from '../components/CustomTitleBar'
 import { CommandPalette, VMInfo } from '../components/CommandPalette'
+import {
+  PaletteFocusRestoreState,
+  recordPaletteOpenTrigger,
+  markModalHandoff,
+  resolveFocusRestoreTarget
+} from '../components/CommandPaletteLogic'
 import { VMCreateWizard, WizardResult } from '../components/VMCreateWizard'
+import { AccessibleActionContainer, AccessibleIconButton } from '../components/AccessibleControls'
+import { AccessibleNavTabBar, NavTabItem } from '../components/AccessibleNavTabBar'
+import { LabeledFormField } from '../components/LabeledFormField'
+import {
+  STANDARD_TOUCH_TARGET,
+  MIN_TARGET_SPACING,
+  MinTouchTargetModifier,
+  InlineLinkTouchTargetModifier
+} from '../common/TouchTarget'
 import deviceInfo from '@ohos.deviceInfo'
 import { vncSettings } from '../managers/VNCSettings'
 import { MicrophoneManager } from '../managers/MicrophoneManager'
@@ -224,6 +240,12 @@ struct Index {
   
   // 命令面板
   @State showCommandPalette: boolean = false
+  private paletteFocusState: PaletteFocusRestoreState = recordPaletteOpenTrigger('')
+  private readonly mainNavItems: NavTabItem[] = [
+    { id: 'vms', label: '虚拟机', symbol: $r('sys.symbol.rectangle_on_rectangle') },
+    { id: 'apps', label: 'Apps', symbol: $r('sys.symbol.square_grid_2x2') },
+    { id: 'mine', label: '我的', symbol: $r('sys.symbol.person') }
+  ]
   // 侧边栏显示控制（仅在虚拟机页面使用）
   @State showSidebar: boolean = true
   // 窗口宽度（用于响应式布局）
@@ -846,6 +868,25 @@ struct Index {
     hilog.info(0x0000, 'INDEX', '>>> 关闭 Sheet <<<')
     this.sheetVisible = false
     this.currentSheet = 'none'
+  }
+
+  private openCommandPalette(triggerId: string): void {
+    this.paletteFocusState = recordPaletteOpenTrigger(triggerId)
+    this.showCommandPalette = true
+  }
+
+  private handleCommandPaletteClose(): void {
+    this.showCommandPalette = false
+    const targetId = resolveFocusRestoreTarget(this.paletteFocusState)
+    if (targetId) {
+      setTimeout((): void => {
+        try {
+          focusControl.requestFocus(targetId)
+        } catch (_) {
+          // Focus target may no longer be mounted (e.g., breakpoint changed)
+        }
+      }, 50)
+    }
   }
   
   // 导出所有 VM 日志到公共目录
@@ -1604,8 +1645,17 @@ struct Index {
       // 标题栏
       Row() {
         Text(this.getWizardTitle()).fontSize(18).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary')).layoutWeight(1)
-        SymbolGlyph($r('sys.symbol.xmark')).fontSize(20).fontColor([$r('app.color.text_secondary')])
-          .onClick((): void => { this.closeSheet() }).padding(8)
+        AccessibleIconButton({
+          label: $r('app.string.a11y_close_dialog'),
+          symbol: $r('sys.symbol.xmark'),
+          iconSize: 20,
+          iconColor: $r('app.color.text_secondary'),
+          visualSize: 36,
+          touchWidth: STANDARD_TOUCH_TARGET,
+          touchHeight: STANDARD_TOUCH_TARGET,
+          useResponseRegion: true,
+          onActivate: (): void => { this.closeSheet() }
+        })
       }.width('100%').margin({ bottom: 20 })
 
       // 内容区（可滚动）
@@ -1643,44 +1693,53 @@ struct Index {
       Text('请问你要做什么虚拟机？').fontSize(14).fontColor($r('app.color.text_secondary')).margin({ bottom: 20 })
 
       // KVM 模式
-            Row() {
-              Column() {
-                Row() {
-            SymbolGlyph($r('sys.symbol.bolt_fill')).fontSize(20).fontColor([$r('app.color.accent')]).margin({ right: 12 })
+      Column() {
+        AccessibleActionContainer({
+          label: 'KVM 模式',
+          isSelected: this.wizardMode === 'kvm',
+          containerBgColor: $r('app.color.sidebar_background'),
+          containerRadius: 12,
+          containerPadding: 16,
+          onActivate: (): void => { this.wizardMode = 'kvm'; this.wizardNext() }
+        }) {
+          Row() {
+            SymbolGlyph($r('sys.symbol.bolt_fill')).fontSize(20).fontColor([$r('app.color.accent')]).margin({ right: 12 }).accessibilityLevel('no')
             Text('KVM 模式').fontSize(16).fontColor($r('app.color.text_primary')).layoutWeight(1)
-            SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(16).fontColor([$r('app.color.text_tertiary')])
+            SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(16).fontColor([$r('app.color.text_tertiary')]).accessibilityLevel('no')
           }.width('100%')
-        }.layoutWeight(1)
-      }
-      .width('100%').padding(16)
-      .backgroundColor($r('app.color.sidebar_background'))
-      .borderRadius(12).margin({ bottom: 8 })
-      .onClick((): void => { this.wizardMode = 'kvm'; this.wizardNext() })
+        }
+      }.width('100%').margin({ bottom: 8 })
 
       // KVM 不可用提示（显示在卡片下方）
       if (!this.kvmAvailable) {
         Row() {
-          SymbolGlyph($r('sys.symbol.exclamationmark_circle')).fontSize(14).fontColor(['#FF9500']).margin({ right: 6 })
+          SymbolGlyph($r('sys.symbol.exclamationmark_circle')).fontSize(14).fontColor(['#FF9500']).margin({ right: 6 }).accessibilityLevel('no')
           Text('KVM 暂时不可用').fontSize(12).fontColor($r('app.color.text_tertiary'))
-          Text('查看详情').fontSize(12).fontColor($r('app.color.accent')).margin({ left: 4 })
+          Button('查看详情', { type: ButtonType.Normal })
+            .fontSize(12)
+            .fontColor($r('app.color.accent'))
+            .backgroundColor(Color.Transparent)
+            .attributeModifier(new InlineLinkTouchTargetModifier())
+            .margin({ left: 4 })
             .onClick((): void => { this.currentSheet = 'kvmDetail'; this.sheetVisible = true })
         }.width('100%').margin({ left: 16, bottom: 12 })
       }
 
       // 模拟模式 (TCG)
-      Row() {
-    Column() {
-      Row() {
-            SymbolGlyph($r('sys.symbol.display')).fontSize(20).fontColor([$r('app.color.accent')]).margin({ right: 12 })
-            Text('模拟一台机器').fontSize(16).fontColor($r('app.color.text_primary')).layoutWeight(1)
-            SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(16).fontColor([$r('app.color.text_tertiary')])
-          }.width('100%')
-        }.layoutWeight(1)
+      AccessibleActionContainer({
+        label: '模拟一台机器',
+        isSelected: this.wizardMode === 'tcg',
+        containerBgColor: $r('app.color.sidebar_background'),
+        containerRadius: 12,
+        containerPadding: 16,
+        onActivate: (): void => { this.wizardMode = 'tcg'; this.wizardNext() }
+      }) {
+        Row() {
+          SymbolGlyph($r('sys.symbol.display')).fontSize(20).fontColor([$r('app.color.accent')]).margin({ right: 12 }).accessibilityLevel('no')
+          Text('模拟一台机器').fontSize(16).fontColor($r('app.color.text_primary')).layoutWeight(1)
+          SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(16).fontColor([$r('app.color.text_tertiary')]).accessibilityLevel('no')
+        }.width('100%')
       }
-      .width('100%').padding(16)
-      .backgroundColor($r('app.color.sidebar_background'))
-      .borderRadius(12)
-      .onClick((): void => { this.wizardMode = 'tcg'; this.wizardNext() })
     }.width('100%')
   }
 
@@ -1706,23 +1765,28 @@ struct Index {
       Text('你想模拟什么机器？').fontSize(14).fontColor($r('app.color.text_secondary')).margin({ bottom: 20 })
 
       ForEach(this.supportedMachines, (machine: MachineOption) => {
-                      Row() {
-                        Column() {
-            Row() {
-              SymbolGlyph($r('sys.symbol.display')).fontSize(24).fontColor([$r('app.color.accent')]).margin({ right: 12 })
-              Text(machine.name).fontSize(16).fontColor($r('app.color.text_primary')).layoutWeight(1)
-              SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(16).fontColor([$r('app.color.text_tertiary')])
+        Column() {
+          AccessibleActionContainer({
+            label: `${machine.name}，${machine.desc}`,
+            isSelected: this.wizardMachine === machine.id,
+            containerBgColor: $r('app.color.sidebar_background'),
+            containerRadius: 12,
+            containerPadding: 16,
+            onActivate: (): void => {
+              this.wizardMachine = machine.id
+              this.wizardNext()
+            }
+          }) {
+            Column() {
+              Row() {
+                SymbolGlyph($r('sys.symbol.display')).fontSize(24).fontColor([$r('app.color.accent')]).margin({ right: 12 }).accessibilityLevel('no')
+                Text(machine.name).fontSize(16).fontColor($r('app.color.text_primary')).layoutWeight(1)
+                SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(16).fontColor([$r('app.color.text_tertiary')]).accessibilityLevel('no')
+              }.width('100%')
+              Text(machine.desc).fontSize(12).fontColor($r('app.color.text_tertiary')).margin({ top: 4, left: 36 }).width('100%')
             }.width('100%')
-            Text(machine.desc).fontSize(12).fontColor($r('app.color.text_tertiary')).margin({ top: 4, left: 36 })
-          }.layoutWeight(1)
-        }
-        .width('100%').padding(16)
-        .backgroundColor($r('app.color.sidebar_background'))
-        .borderRadius(12).margin({ bottom: 12 })
-        .onClick((): void => {
-          this.wizardMachine = machine.id
-          this.wizardNext()
-        })
+          }
+        }.width('100%').margin({ bottom: 12 })
       })
 
       Blank()
@@ -1738,29 +1802,37 @@ struct Index {
 
       // 只显示支持的架构（ARM64）
       ForEach(this.supportedArchs.filter((a: ArchOption): boolean => a.supported), (arch: ArchOption) => {
-                      Row() {
-          Column() {
+        Column() {
+          AccessibleActionContainer({
+            label: arch.name,
+            isSelected: this.wizardArch === arch.id,
+            containerBgColor: $r('app.color.sidebar_background'),
+            containerRadius: 12,
+            containerPadding: 16,
+            onActivate: (): void => {
+              this.wizardArch = arch.id
+              this.wizardNext()
+            }
+          }) {
             Row() {
-              SymbolGlyph($r('sys.symbol.gearshape')).fontSize(20).fontColor([$r('app.color.accent')]).margin({ right: 12 })
+              SymbolGlyph($r('sys.symbol.gearshape')).fontSize(20).fontColor([$r('app.color.accent')]).margin({ right: 12 }).accessibilityLevel('no')
               Text(arch.name).fontSize(16).fontColor($r('app.color.text_primary')).layoutWeight(1)
-              SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(16).fontColor([$r('app.color.text_tertiary')])
+              SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(16).fontColor([$r('app.color.text_tertiary')]).accessibilityLevel('no')
             }.width('100%')
-          }.layoutWeight(1)
-        }
-        .width('100%').padding(16)
-        .backgroundColor($r('app.color.sidebar_background'))
-        .borderRadius(12).margin({ bottom: 8 })
-        .onClick((): void => {
-          this.wizardArch = arch.id
-          this.wizardNext()
-        })
+          }
+        }.width('100%').margin({ bottom: 8 })
       })
 
       // x86_64 不可用提示（使用 popup）
       Row() {
-        SymbolGlyph($r('sys.symbol.exclamationmark_circle')).fontSize(14).fontColor(['#FF9500']).margin({ right: 6 })
+        SymbolGlyph($r('sys.symbol.exclamationmark_circle')).fontSize(14).fontColor(['#FF9500']).margin({ right: 6 }).accessibilityLevel('no')
         Text('x86_64 在此构建不可用').fontSize(12).fontColor($r('app.color.text_tertiary'))
-        Text('查看详情').fontSize(12).fontColor($r('app.color.accent')).margin({ left: 4 })
+        Button('查看详情', { type: ButtonType.Normal })
+          .fontSize(12)
+          .fontColor($r('app.color.accent'))
+          .backgroundColor(Color.Transparent)
+          .attributeModifier(new InlineLinkTouchTargetModifier())
+          .margin({ left: 4 })
           .bindPopup(this.showX86Popup, {
             builder: this.X86PopupBuilder(),
             placement: Placement.Top,
@@ -1795,18 +1867,25 @@ struct Index {
       Text('请选择要运行的系统').fontSize(14).fontColor($r('app.color.text_secondary')).margin({ bottom: 20 })
 
       ForEach(this.supportedOS.filter((os: OSOption): boolean => os.arch === this.wizardArch), (os: OSOption) => {
-              Row() {
-          SymbolGlyph($r(os.id === 'Windows' ? 'sys.symbol.rectangle_on_rectangle' : 'sys.symbol.terminal')).fontSize(20).fontColor([$r('app.color.accent')]).margin({ right: 12 })
-          Text(os.name).fontSize(16).fontColor($r('app.color.text_primary')).layoutWeight(1)
-          SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(16).fontColor([$r('app.color.text_tertiary')])
-        }
-        .width('100%').padding(16)
-        .backgroundColor($r('app.color.sidebar_background'))
-        .borderRadius(12).margin({ bottom: 8 })
-        .onClick((): void => {
-          this.wizardOS = os.id
-          this.wizardNext()
-        })
+        Column() {
+          AccessibleActionContainer({
+            label: os.name,
+            isSelected: this.wizardOS === os.id,
+            containerBgColor: $r('app.color.sidebar_background'),
+            containerRadius: 12,
+            containerPadding: 16,
+            onActivate: (): void => {
+              this.wizardOS = os.id
+              this.wizardNext()
+            }
+          }) {
+            Row() {
+              SymbolGlyph($r(os.id === 'Windows' ? 'sys.symbol.rectangle_on_rectangle' : 'sys.symbol.terminal')).fontSize(20).fontColor([$r('app.color.accent')]).margin({ right: 12 }).accessibilityLevel('no')
+              Text(os.name).fontSize(16).fontColor($r('app.color.text_primary')).layoutWeight(1)
+              SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(16).fontColor([$r('app.color.text_tertiary')]).accessibilityLevel('no')
+            }.width('100%')
+          }
+        }.width('100%').margin({ bottom: 8 })
       })
 
       Blank()
@@ -1819,50 +1898,66 @@ struct Index {
   @Builder WizardConfigStep() {
                 Column() {
       // 虚拟机名称
-      Column() {
-        Text('虚拟机名称').fontSize(13).fontColor($r('app.color.text_secondary')).margin({ bottom: 8 })
+      LabeledFormField({
+        label: $r('app.string.a11y_vm_name_input'),
+        labelFontSize: 13,
+        labelColor: $r('app.color.text_secondary'),
+        bottomMargin: 20
+      }) {
         TextInput({ text: this.wizardName, placeholder: `${this.wizardOS} VM` })
-          .height(40)
+          .height(STANDARD_TOUCH_TARGET)
           .backgroundColor($r('app.color.sidebar_background'))
           .fontColor($r('app.color.text_primary'))
+          .accessibilityText($r('app.string.a11y_vm_name_input'))
           .onChange((val: string): void => { this.wizardName = val })
-      }.width('100%').margin({ bottom: 20 })
+      }
 
       Text('系统需要多大内存').fontSize(14).fontColor($r('app.color.text_secondary')).margin({ bottom: 20 })
 
       // RAM 大小
-                Column() {
-        Row() {
-          Text('RAM 大小').fontSize(13).fontColor($r('app.color.text_secondary'))
-          Blank()
-          Text(`${(this.wizardMemory / 1024).toFixed(0)} GB`).fontSize(13).fontColor($r('app.color.text_primary'))
-        }.width('100%').margin({ bottom: 8 })
+      LabeledFormField({
+        label: $r('app.string.a11y_vm_memory_slider'),
+        valueText: `${(this.wizardMemory / 1024).toFixed(0)} GB`,
+        labelFontSize: 13,
+        labelColor: $r('app.color.text_secondary'),
+        valueColor: $r('app.color.text_primary'),
+        bottomMargin: 20
+      }) {
         Row() {
           Slider({ value: this.wizardMemory, min: 1024, max: 16384, step: 1024 }).layoutWeight(1)
+            .accessibilityText($r('app.string.a11y_vm_memory_slider'))
             .onChange((v: number): void => { this.wizardMemory = v })
-          Button('随机').type(ButtonType.Capsule).height(32).backgroundColor($r('app.color.sidebar_background')).fontColor($r('app.color.text_primary')).margin({ left: 8 })
+          Button('随机').type(ButtonType.Capsule).height(STANDARD_TOUCH_TARGET).backgroundColor($r('app.color.sidebar_background')).fontColor($r('app.color.text_primary')).margin({ left: 8 })
+            .attributeModifier(new MinTouchTargetModifier())
             .onClick((): void => { this.wizardMemory = Math.floor(Math.random() * 8 + 2) * 1024 })
         }.width('100%')
-      }.width('100%').margin({ bottom: 20 })
+      }
 
       // 硬盘大小
-      Column() {
-        Row() {
-          Text('硬盘大小').fontSize(13).fontColor($r('app.color.text_secondary'))
-          Blank()
-          Text(`${this.wizardDisk} GB`).fontSize(13).fontColor($r('app.color.text_primary'))
-        }.width('100%').margin({ bottom: 8 })
+      LabeledFormField({
+        label: $r('app.string.a11y_vm_disk_slider'),
+        valueText: `${this.wizardDisk} GB`,
+        labelFontSize: 13,
+        labelColor: $r('app.color.text_secondary'),
+        valueColor: $r('app.color.text_primary'),
+        bottomMargin: 16
+      }) {
         Row() {
           Slider({ value: this.wizardDisk, min: 16, max: 256, step: 8 }).layoutWeight(1)
+            .accessibilityText($r('app.string.a11y_vm_disk_slider'))
             .onChange((v: number): void => { this.wizardDisk = v })
-          Button('随机').type(ButtonType.Capsule).height(32).backgroundColor($r('app.color.sidebar_background')).fontColor($r('app.color.text_primary')).margin({ left: 8 })
+          Button('随机').type(ButtonType.Capsule).height(STANDARD_TOUCH_TARGET).backgroundColor($r('app.color.sidebar_background')).fontColor($r('app.color.text_primary')).margin({ left: 8 })
+            .attributeModifier(new MinTouchTargetModifier())
             .onClick((): void => { this.wizardDisk = Math.floor(Math.random() * 16 + 4) * 8 })
         }.width('100%')
-      }.width('100%').margin({ bottom: 16 })
+      }
 
       // 不想新增虚拟盘
       Row() {
-        Checkbox().select(this.wizardNoDisk).onChange((v: boolean): void => { this.wizardNoDisk = v })
+        Checkbox()
+          .select(this.wizardNoDisk)
+          .accessibilityText($r('app.string.a11y_vm_no_disk_checkbox'))
+          .onChange((v: boolean): void => { this.wizardNoDisk = v })
         Text('不想新增虚拟盘').fontSize(14).fontColor($r('app.color.text_primary')).margin({ left: 8 })
       }.width('100%').margin({ bottom: 20 })
 
@@ -1937,7 +2032,17 @@ struct Index {
                 Column() {
             Row() {
         Text('系统状态').fontSize(18).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary')).layoutWeight(1)
-        SymbolGlyph($r('sys.symbol.xmark')).fontSize(20).fontColor([$r('app.color.text_secondary')]).onClick((): void => { this.closeSheet() }).padding(8)
+        AccessibleIconButton({
+          label: $r('app.string.a11y_close_dialog'),
+          symbol: $r('sys.symbol.xmark'),
+          iconSize: 20,
+          iconColor: $r('app.color.text_secondary'),
+          visualSize: 36,
+          touchWidth: STANDARD_TOUCH_TARGET,
+          touchHeight: STANDARD_TOUCH_TARGET,
+          useResponseRegion: true,
+          onActivate: (): void => { this.closeSheet() }
+        })
       }.width('100%').margin({ bottom: 16 })
       
       Column() { Text(this.testResult).fontSize(14).fontColor($r('app.color.text_secondary')).width('100%') }.padding(16).backgroundColor($r('app.color.sidebar_background')).borderRadius(12).width('100%')
@@ -1956,7 +2061,17 @@ struct Index {
     Column() {
             Row() {
         Text('启动模式').fontSize(18).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary')).layoutWeight(1)
-        SymbolGlyph($r('sys.symbol.xmark')).fontSize(20).fontColor([$r('app.color.text_secondary')]).onClick((): void => { this.closeSheet() }).padding(8)
+        AccessibleIconButton({
+          label: $r('app.string.a11y_close_dialog'),
+          symbol: $r('sys.symbol.xmark'),
+          iconSize: 20,
+          iconColor: $r('app.color.text_secondary'),
+          visualSize: 36,
+          touchWidth: STANDARD_TOUCH_TARGET,
+          touchHeight: STANDARD_TOUCH_TARGET,
+          useResponseRegion: true,
+          onActivate: (): void => { this.closeSheet() }
+        })
       }.width('100%').margin({ bottom: 8 })
 
       Text('选择虚拟机的启动方式').fontSize(14).fontColor($r('app.color.text_secondary')).margin({ bottom: 20 })
@@ -2023,14 +2138,19 @@ struct Index {
       Row() {
         Text('虚拟机').fontSize(28).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
         Blank()
-        Button() {
-          SymbolGlyph($r('sys.symbol.plus')).fontSize(20).fontColor([$r('app.color.accent')])
-        }
-        .type(ButtonType.Circle)
-        .width(36)
-        .height(36)
-        .backgroundColor($r('app.color.sidebar_background'))
-        .onClick((): void => { this.openWizard() })
+        AccessibleIconButton({
+          label: $r('app.string.a11y_create_vm'),
+          symbol: $r('sys.symbol.plus'),
+          iconSize: 20,
+          iconColor: $r('app.color.accent'),
+          visualSize: 36,
+          touchWidth: STANDARD_TOUCH_TARGET,
+          touchHeight: STANDARD_TOUCH_TARGET,
+          isCircle: true,
+          useResponseRegion: true,
+          buttonBgColor: $r('app.color.sidebar_background'),
+          onActivate: (): void => { this.openWizard() }
+        })
       }
       .width('100%')
       .padding({ left: 16, right: 16, top: 16, bottom: 8 })
@@ -2038,7 +2158,7 @@ struct Index {
       // VM 列表
       if (this.vms.length === 0) {
         Column() {
-          SymbolGlyph($r('sys.symbol.rectangle_on_rectangle')).fontSize(64).fontColor([$r('app.color.text_tertiary')]).margin({ bottom: 16 })
+          SymbolGlyph($r('sys.symbol.rectangle_on_rectangle')).fontSize(64).fontColor([$r('app.color.text_tertiary')]).margin({ bottom: 16 }).accessibilityLevel('no')
           Text('还没有虚拟机').fontSize(18).fontColor($r('app.color.text_tertiary'))
           Text('点击右上角 + 创建').fontSize(14).fontColor($r('app.color.text_tertiary')).margin({ top: 8 })
         }.layoutWeight(1).justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center)
@@ -2046,14 +2166,21 @@ struct Index {
         List({ space: 12 }) {
           ForEach(this.vms, (vm: VMMeta) => {
             ListItem() {
-              this.VMCard(vm, this.selectedVmId === vm.id)
+              AccessibleActionContainer({
+                label: `${vm.name}，${getStatusDisplayName(vm.status)}`,
+                isSelected: this.selectedVmId === vm.id,
+                useContainerFallback: true,
+                containerRadius: 12,
+                onActivate: (): void => {
+                  this.selectedVmId = vm.id
+                  // 在紧凑模式下，打开启动模式选择
+                  this.startTargetVM = vm
+                  this.openSheet('startMode')
+                }
+              }) {
+                this.VMCard(vm, this.selectedVmId === vm.id)
               }
-              .onClick((): void => {
-                this.selectedVmId = vm.id
-              // 在紧凑模式下，打开启动模式选择
-              this.startTargetVM = vm
-              this.openSheet('startMode')
-              })
+            }
           })
         }
         .width('100%')
@@ -2103,6 +2230,7 @@ struct Index {
                     vm.status === 'starting' || vm.status === 'stopping' ? '#007AFF' :
                     '#8E8E93')
               .margin({ right: 4 })
+              .accessibilityLevel('no')
             Text(getStatusDisplayName(vm.status))
               .fontSize(10)
               .fontColor(Color.White)
@@ -2188,37 +2316,40 @@ struct Index {
         // 右下角更多操作按钮（右键菜单：重命名 / 设置 / 删除）
         Row() {
           Blank()
-          Button() {
-            SymbolGlyph($r('sys.symbol.dot_grid_1x2'))
-              .fontSize(14)
-              .fontColor(['rgba(255,255,255,0.9)'])
-          }
-          .type(ButtonType.Circle)
-          .width(28)
-          .height(28)
-          .backgroundColor('rgba(0,0,0,0.45)')
-          .bindMenu([
-            {
-              value: '重命名',
-              action: (): void => {
-                this.renameVM(vm)
+          AccessibleIconButton({
+            label: $r('app.string.a11y_vm_more_actions'),
+            symbol: $r('sys.symbol.dot_grid_1x2'),
+            iconSize: 14,
+            iconColor: 'rgba(255,255,255,0.9)',
+            visualSize: 28,
+            touchWidth: STANDARD_TOUCH_TARGET,
+            touchHeight: STANDARD_TOUCH_TARGET,
+            isCircle: true,
+            useResponseRegion: true,
+            buttonBgColor: 'rgba(0,0,0,0.45)',
+            menuItems: [
+              {
+                value: '重命名',
+                action: (): void => {
+                  this.renameVM(vm)
+                }
+              },
+              {
+                value: '虚拟机设置',
+                action: (): void => {
+                  this.selectedVmId = vm.id
+                  this.openSheet('vmSettings')
+                }
+              },
+              {
+                value: '删除虚拟机',
+                action: (): void => {
+                  this.selectedVmId = vm.id
+                  this.deleteVM(vm)
+                }
               }
-            },
-            {
-              value: '虚拟机设置',
-              action: (): void => {
-                this.selectedVmId = vm.id
-                this.openSheet('vmSettings')
-              }
-            },
-            {
-              value: '删除虚拟机',
-              action: (): void => {
-                this.selectedVmId = vm.id
-                this.deleteVM(vm)
-            }
-            }
-          ])
+            ]
+          })
         }
         .width('100%')
         .margin({ top: 6 })
@@ -2307,21 +2438,39 @@ struct Index {
         // 实用工具
         Column() {
           Text('实用工具').fontSize(13).fontColor($r('app.color.text_secondary')).fontWeight(FontWeight.Medium).margin({ bottom: 16 }).width('100%')
-          Row() {
+          Row({ space: MIN_TARGET_SPACING }) {
             Column() {
-              SymbolGlyph($r('sys.symbol.gearshape')).fontSize(28).fontColor([$r('app.color.accent')]).margin({ bottom: 8 })
-              Text('设备能力').fontSize(13).fontColor($r('app.color.text_primary'))
-              Text('JIT/KVM检测').fontSize(11).fontColor($r('app.color.text_secondary'))
-            }.layoutWeight(1).alignItems(HorizontalAlign.Center).onClick((): void => { this.openSheet('status') })
+              AccessibleActionContainer({
+                label: '设备能力，JIT/KVM检测',
+                containerRadius: 12,
+                containerPadding: { top: 8, bottom: 8 },
+                onActivate: (): void => { this.openSheet('status') }
+              }) {
+                Column() {
+                  SymbolGlyph($r('sys.symbol.gearshape')).fontSize(28).fontColor([$r('app.color.accent')]).margin({ bottom: 8 }).accessibilityLevel('no')
+                  Text('设备能力').fontSize(13).fontColor($r('app.color.text_primary'))
+                  Text('JIT/KVM检测').fontSize(11).fontColor($r('app.color.text_secondary'))
+                }.width('100%').alignItems(HorizontalAlign.Center)
+              }
+            }.layoutWeight(1)
             
             Column() {
-              SymbolGlyph($r('sys.symbol.doc_text')).fontSize(28).fontColor(['#FF9500']).margin({ bottom: 8 })
-              Text('日志查看').fontSize(13).fontColor($r('app.color.text_primary'))
-              Text('导出诊断日志').fontSize(11).fontColor($r('app.color.text_secondary'))
-            }.layoutWeight(1).alignItems(HorizontalAlign.Center).onClick((): void => { this.exportLogs() })
+              AccessibleActionContainer({
+                label: '日志查看，导出诊断日志',
+                containerRadius: 12,
+                containerPadding: { top: 8, bottom: 8 },
+                onActivate: (): void => { this.exportLogs() }
+              }) {
+                Column() {
+                  SymbolGlyph($r('sys.symbol.doc_text')).fontSize(28).fontColor(['#FF9500']).margin({ bottom: 8 }).accessibilityLevel('no')
+                  Text('日志查看').fontSize(13).fontColor($r('app.color.text_primary'))
+                  Text('导出诊断日志').fontSize(11).fontColor($r('app.color.text_secondary'))
+                }.width('100%').alignItems(HorizontalAlign.Center)
+              }
+            }.layoutWeight(1)
             
             Column() {
-              SymbolGlyph($r('sys.symbol.folder')).fontSize(28).fontColor(['#34C759']).margin({ bottom: 8 })
+              SymbolGlyph($r('sys.symbol.folder')).fontSize(28).fontColor(['#34C759']).margin({ bottom: 8 }).accessibilityLevel('no')
               Text('ISO 管理').fontSize(13).fontColor($r('app.color.text_primary'))
               Text('镜像文件管理').fontSize(11).fontColor($r('app.color.text_secondary'))
             }.layoutWeight(1).alignItems(HorizontalAlign.Center)
@@ -2330,12 +2479,20 @@ struct Index {
 
         // 设置
         Column() {
-          Row() {
-            SymbolGlyph($r('sys.symbol.gearshape')).fontSize(20).fontColor([$r('app.color.text_secondary')]).margin({ right: 12 })
-            Text('设置').fontSize(15).fontColor($r('app.color.text_primary')).layoutWeight(1)
-            SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(16).fontColor([$r('app.color.text_tertiary')])
-          }.width('100%').height(52).padding({ left: 16, right: 16 }).backgroundColor($r('app.color.card_background')).borderRadius(16)
-          .onClick((): void => { this.openSheet('settings') })
+          AccessibleActionContainer({
+            label: '设置',
+            containerBgColor: $r('app.color.card_background'),
+            containerRadius: 16,
+            containerPadding: { left: 16, right: 16, top: 14, bottom: 14 },
+            minHeight: 52,
+            onActivate: (): void => { this.openSheet('settings') }
+          }) {
+            Row() {
+              SymbolGlyph($r('sys.symbol.gearshape')).fontSize(20).fontColor([$r('app.color.text_secondary')]).margin({ right: 12 }).accessibilityLevel('no')
+              Text('设置').fontSize(15).fontColor($r('app.color.text_primary')).layoutWeight(1)
+              SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(16).fontColor([$r('app.color.text_tertiary')]).accessibilityLevel('no')
+            }.width('100%')
+          }
         }.width('100%').margin({ bottom: 16 })
 
         // 关于
@@ -2359,54 +2516,37 @@ struct Index {
 
   // ========== 左侧 TabBar（展开模式）==========
   @Builder LeftTabBar() {
-    Column() {
-      Column() {
-        SymbolGlyph($r('sys.symbol.rectangle_on_rectangle')).fontSize(24).fontColor([this.currentTab === 0 ? $r('app.color.accent') : $r('app.color.text_tertiary')])
-        Text('虚拟机').fontSize(10).fontColor(this.currentTab === 0 ? $r('app.color.accent') : $r('app.color.text_tertiary')).margin({ top: 4 })
-      }.width('100%').height(64).justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center).onClick((): void => {
-        this.currentTab = 0
+    AccessibleNavTabBar({
+      items: this.mainNavItems,
+      currentIndex: this.currentTab,
+      orientation: 'vertical',
+      barWidth: 68,
+      topPadding: this.showCustomTitleBar ? 8 : 48,
+      iconSize: 24,
+      barBgColor: $r('app.color.sidebar_background'),
+      onSelect: (index: number): void => {
+        this.currentTab = index
         // 非自由多窗模式下，点击虚拟机 Tab 展开侧边栏
-        if (this.windowMode !== 'floating') {
+        if (index === 0 && this.windowMode !== 'floating') {
           this.showSidebar = true
         }
-      })
-
-      Column() {
-        SymbolGlyph($r('sys.symbol.square_grid_2x2')).fontSize(24).fontColor([this.currentTab === 1 ? $r('app.color.accent') : $r('app.color.text_tertiary')])
-        Text('Apps').fontSize(10).fontColor(this.currentTab === 1 ? $r('app.color.accent') : $r('app.color.text_tertiary')).margin({ top: 4 })
-      }.width('100%').height(64).justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center).onClick((): void => { this.currentTab = 1 })
-
-      Column() {
-        SymbolGlyph($r('sys.symbol.person')).fontSize(24).fontColor([this.currentTab === 2 ? $r('app.color.accent') : $r('app.color.text_tertiary')])
-        Text('我的').fontSize(10).fontColor(this.currentTab === 2 ? $r('app.color.accent') : $r('app.color.text_tertiary')).margin({ top: 4 })
-      }.width('100%').height(64).justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center).onClick((): void => { this.currentTab = 2 })
-
-      Blank()
-    }.width(68).height('100%').backgroundColor($r('app.color.sidebar_background')).padding({ top: this.showCustomTitleBar ? 8 : 48 })
+      }
+    })
   }
   
   // ========== 底部 TabBar（紧凑模式）==========
   @Builder BottomTabBar() {
-    Row() {
-      Column() {
-        SymbolGlyph($r('sys.symbol.rectangle_on_rectangle')).fontSize(22).fontColor([this.currentTab === 0 ? $r('app.color.accent') : $r('app.color.text_tertiary')])
-        Text('虚拟机').fontSize(10).fontColor(this.currentTab === 0 ? $r('app.color.accent') : $r('app.color.text_tertiary')).margin({ top: 2 })
-      }.layoutWeight(1).height('100%').justifyContent(FlexAlign.Center).onClick((): void => { this.currentTab = 0 })
-
-      Column() {
-        SymbolGlyph($r('sys.symbol.square_grid_2x2')).fontSize(22).fontColor([this.currentTab === 1 ? $r('app.color.accent') : $r('app.color.text_tertiary')])
-        Text('Apps').fontSize(10).fontColor(this.currentTab === 1 ? $r('app.color.accent') : $r('app.color.text_tertiary')).margin({ top: 2 })
-      }.layoutWeight(1).height('100%').justifyContent(FlexAlign.Center).onClick((): void => { this.currentTab = 1 })
-
-      Column() {
-        SymbolGlyph($r('sys.symbol.person')).fontSize(22).fontColor([this.currentTab === 2 ? $r('app.color.accent') : $r('app.color.text_tertiary')])
-        Text('我的').fontSize(10).fontColor(this.currentTab === 2 ? $r('app.color.accent') : $r('app.color.text_tertiary')).margin({ top: 2 })
-      }.layoutWeight(1).height('100%').justifyContent(FlexAlign.Center).onClick((): void => { this.currentTab = 2 })
-    }
-    .width('100%')
-    .height(56)
-    .backgroundColor($r('app.color.sidebar_background'))
-    .border({ width: { top: 0.5 }, color: $r('app.color.divider') })
+    AccessibleNavTabBar({
+      items: this.mainNavItems,
+      currentIndex: this.currentTab,
+      orientation: 'horizontal',
+      barHeight: 56,
+      iconSize: 22,
+      barBgColor: $r('app.color.sidebar_background'),
+      onSelect: (index: number): void => {
+        this.currentTab = index
+      }
+    })
   }
 
   // ========== 主界面 ==========
@@ -2425,7 +2565,7 @@ struct Index {
             windowTitle: 'Aether Engine',
             showSearch: true,
             showWindowControls: this.windowMode === 'split',  // 分屏显示控制键，浮窗用系统键
-            onSearchClick: (): void => { this.showCommandPalette = true }
+            onSearchClick: (): void => { this.openCommandPalette('titlebar_search_trigger') }
           })
         }
         
@@ -2460,16 +2600,23 @@ struct Index {
             if (this.showSidebar) {
             Column() {
                 Row() {
-                  SymbolGlyph($r('sys.symbol.list_bullet'))
-                    .fontSize(20)
-                    .fontColor([$r('app.color.text_secondary')])
-                    .onClick((): void => { this.showSidebar = false })
+                  AccessibleIconButton({
+                    label: $r('app.string.a11y_sidebar_collapse'),
+                    symbol: $r('sys.symbol.list_bullet'),
+                    iconSize: 20,
+                    iconColor: $r('app.color.text_secondary'),
+                    visualSize: 36,
+                    touchWidth: STANDARD_TOUCH_TARGET,
+                    touchHeight: STANDARD_TOUCH_TARGET,
+                    useResponseRegion: true,
+                    onActivate: (): void => { this.showSidebar = false }
+                  })
                 }.width('100%').height(44).justifyContent(FlexAlign.Start)
               // 搜索框（窗口宽度 >= 1153vp 时显示）
               if (this.windowWidth >= 1153) {
-            Row() {
-                SymbolGlyph($r('sys.symbol.magnifyingglass')).fontSize(16).fontColor([$r('app.color.text_tertiary')]).margin({ right: 8 })
-                  if (this.windowMode !== 'floating') {
+                if (this.windowMode !== 'floating') {
+                  Row() {
+                    SymbolGlyph($r('sys.symbol.magnifyingglass')).fontSize(16).fontColor([$r('app.color.text_tertiary')]).margin({ right: 8 }).accessibilityLevel('no')
                     // 非自由多窗模式：可输入搜索框
                     TextInput({ text: this.searchKeyword, placeholder: '搜索虚拟机' })
                       .fontSize(14)
@@ -2477,29 +2624,57 @@ struct Index {
                       .placeholderColor($r('app.color.text_tertiary'))
                       .backgroundColor(Color.Transparent)
                       .layoutWeight(1)
-                      .height(36)
+                      .height(STANDARD_TOUCH_TARGET)
+                      .accessibilityText($r('app.string.a11y_search_vms'))
                       .onChange((value: string): void => { this.searchKeyword = value })
-                  } else {
-                    // 自由多窗模式：点击打开命令面板
-                    Text('搜索').fontSize(14).fontColor($r('app.color.text_tertiary')).layoutWeight(1)
-                      .onClick((): void => { this.showCommandPalette = true })
-                  }
-              }.width('100%').height(36).padding({ left: 12, right: 12 }).backgroundColor($r('app.color.card_background')).borderRadius(10).margin({ bottom: 16 })
+                  }.width('100%').height(STANDARD_TOUCH_TARGET).padding({ left: 12, right: 12 }).backgroundColor($r('app.color.card_background')).borderRadius(10).margin({ bottom: 16 })
+                } else {
+                  // 自由多窗模式：整行作为命令面板触发器
+                  Column() {
+                    AccessibleActionContainer({
+                      label: $r('app.string.a11y_open_command_palette'),
+                      controlId: 'sidebar_search_trigger',
+                      containerBgColor: $r('app.color.card_background'),
+                      containerRadius: 10,
+                      containerPadding: { left: 12, right: 12 },
+                      minHeight: STANDARD_TOUCH_TARGET,
+                      onActivate: (): void => { this.openCommandPalette('sidebar_search_trigger') }
+                    }) {
+                      Row() {
+                        SymbolGlyph($r('sys.symbol.magnifyingglass')).fontSize(16).fontColor([$r('app.color.text_tertiary')]).margin({ right: 8 }).accessibilityLevel('no')
+                        Text('搜索').fontSize(14).fontColor($r('app.color.text_tertiary')).layoutWeight(1)
+                      }.width('100%').height(STANDARD_TOUCH_TARGET).alignItems(VerticalAlign.Center)
+                    }
+                  }.width('100%').margin({ bottom: 16 })
+                }
               }
 
               List({ space: 8 }) {
                   ForEach(this.getFilteredVMs(), (vm: VMMeta) => {
                   ListItem() {
-                    this.VMCard(vm, this.selectedVmId === vm.id)
+                    AccessibleActionContainer({
+                      label: `${vm.name}，${getStatusDisplayName(vm.status)}`,
+                      isSelected: this.selectedVmId === vm.id,
+                      useContainerFallback: true,
+                      containerRadius: 12,
+                      onActivate: (): void => { this.selectedVmId = vm.id }
+                    }) {
+                      this.VMCard(vm, this.selectedVmId === vm.id)
+                    }
                   }
-                  .onClick((): void => { this.selectedVmId = vm.id })
                 })
               }.width('100%').layoutWeight(1)
 
               Divider().color($r('app.color.divider')).margin({ top: 8, bottom: 8 })
-              Row() { Text('添加列表').fontSize(14).fontColor($r('app.color.text_secondary')) }
-                .width('100%').height(44).justifyContent(FlexAlign.Center)
-                .onClick((): void => { this.openWizard() })
+              AccessibleActionContainer({
+                label: $r('app.string.a11y_create_vm'),
+                minHeight: STANDARD_TOUCH_TARGET,
+                containerRadius: 10,
+                onActivate: (): void => { this.openWizard() }
+              }) {
+                Row() { Text('添加列表').fontSize(14).fontColor($r('app.color.text_secondary')) }
+                  .width('100%').height(STANDARD_TOUCH_TARGET).justifyContent(FlexAlign.Center)
+              }
             }.width(280).height('100%').padding({ left: 12, right: 12, top: 16, bottom: 20 }).backgroundColor($r('app.color.sidebar_background'))
 
             Divider().vertical(true).color($r('app.color.divider'))
@@ -2510,10 +2685,17 @@ struct Index {
               // 顶部工具栏：当侧边栏关闭时显示 open_sidebar 按钮
               if (!this.showSidebar) {
                 Row() {
-                  SymbolGlyph($r('sys.symbol.list_bullet'))
-                    .fontSize(20)
-                    .fontColor([$r('app.color.text_secondary')])
-                    .onClick((): void => { this.showSidebar = true })
+                  AccessibleIconButton({
+                    label: $r('app.string.a11y_sidebar_expand'),
+                    symbol: $r('sys.symbol.list_bullet'),
+                    iconSize: 20,
+                    iconColor: $r('app.color.text_secondary'),
+                    visualSize: 36,
+                    touchWidth: STANDARD_TOUCH_TARGET,
+                    touchHeight: STANDARD_TOUCH_TARGET,
+                    useResponseRegion: true,
+                    onActivate: (): void => { this.showSidebar = true }
+                  })
                   Blank()
                 }
                 .width('100%')
@@ -2551,18 +2733,22 @@ struct Index {
                       // 未运行时的占位符：灰色 + 播放按钮
                       if (this.getSelectedVM()!.status !== 'running') {
                     Column() {
-                          Button() {
-                            SymbolGlyph($r('sys.symbol.play_fill')).fontSize(48).fontColor([Color.White])
-                          }
-                          .type(ButtonType.Circle)
-                          .width(80)
-                          .height(80)
-                          .backgroundColor('rgba(52, 199, 89, 0.9)')
-                          .shadow({ radius: 20, color: 'rgba(52, 199, 89, 0.5)', offsetX: 0, offsetY: 4 })
-                          .onClick((): void => {
-                            this.startTargetVM = this.getSelectedVM()!
-                            this.openSheet('startMode')
+                          AccessibleIconButton({
+                            label: $r('app.string.a11y_vm_start'),
+                            symbol: $r('sys.symbol.play_fill'),
+                            iconSize: 48,
+                            iconColor: Color.White,
+                            visualSize: 80,
+                            touchWidth: 80,
+                            touchHeight: 80,
+                            isCircle: true,
+                            buttonBgColor: 'rgba(52, 199, 89, 0.9)',
+                            onActivate: (): void => {
+                              this.startTargetVM = this.getSelectedVM()!
+                              this.openSheet('startMode')
+                            }
                           })
+                            .shadow({ radius: 20, color: 'rgba(52, 199, 89, 0.5)', offsetX: 0, offsetY: 4 })
                           
                           Text('点击启动虚拟机').fontSize(14).fontColor('#888888').margin({ top: 16 })
                             }
@@ -2574,7 +2760,7 @@ struct Index {
                         if (this.previewLoading) {
                             LoadingProgress().width(48).height(48).color('#007AFF')
                           } else {
-                            SymbolGlyph($r('sys.symbol.display')).fontSize(48).fontColor(['#555555'])
+                            SymbolGlyph($r('sys.symbol.display')).fontSize(48).fontColor(['#555555']).accessibilityLevel('no')
                           }
                           Text(this.previewError || '正在获取屏幕...').fontSize(12).fontColor('#666666').margin({ top: 12 })
                         }
@@ -2582,15 +2768,20 @@ struct Index {
                         
                       // 刷新按钮（运行中时显示）
                       if (this.getSelectedVM()!.status === 'running') {
-                        Button() {
-                          SymbolGlyph($r('sys.symbol.arrow_clockwise')).fontSize(16).fontColor([Color.White])
-                        }
-                        .type(ButtonType.Circle)
-                        .width(36)
-                        .height(36)
-                        .backgroundColor('rgba(0,0,0,0.6)')
-                        .position({ right: 12, top: 12 })
-                        .onClick((): void => { this.refreshPreview() })
+                        AccessibleIconButton({
+                          label: $r('app.string.a11y_vm_refresh_preview'),
+                          symbol: $r('sys.symbol.arrow_clockwise'),
+                          iconSize: 16,
+                          iconColor: Color.White,
+                          visualSize: 36,
+                          touchWidth: STANDARD_TOUCH_TARGET,
+                          touchHeight: STANDARD_TOUCH_TARGET,
+                          isCircle: true,
+                          useResponseRegion: true,
+                          buttonBgColor: 'rgba(0,0,0,0.6)',
+                          onActivate: (): void => { this.refreshPreview() }
+                        })
+                          .position({ right: 12, top: 12 })
                       }
                     }
                     .width('100%')
@@ -2720,25 +2911,37 @@ struct Index {
                     // ========== 虚拟机设置 ==========
                     Column() {
                       // 设置入口
-                      Row() {
-                        SymbolGlyph($r('sys.symbol.gearshape')).fontSize(20).fontColor([$r('app.color.text_secondary')]).margin({ right: 12 })
-                        Text('虚拟机设置').fontSize(15).fontColor($r('app.color.text_primary')).layoutWeight(1)
-                        SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(16).fontColor([$r('app.color.text_tertiary')])
+                      AccessibleActionContainer({
+                        label: '虚拟机设置',
+                        minHeight: 52,
+                        containerRadius: 0,
+                        onActivate: (): void => { this.openSheet('vmSettings') }
+                      }) {
+                        Row() {
+                          SymbolGlyph($r('sys.symbol.gearshape')).fontSize(20).fontColor([$r('app.color.text_secondary')]).margin({ right: 12 }).accessibilityLevel('no')
+                          Text('虚拟机设置').fontSize(15).fontColor($r('app.color.text_primary')).layoutWeight(1)
+                          SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(16).fontColor([$r('app.color.text_tertiary')]).accessibilityLevel('no')
+                        }
+                        .width('100%')
+                        .height(52)
                       }
-                      .width('100%')
-                      .height(52)
-                      .onClick((): void => { this.openSheet('vmSettings') })
                       
                       Divider().color($r('app.color.divider'))
                       
                       // 删除虚拟机
-                      Row() {
-                        SymbolGlyph($r('sys.symbol.trash')).fontSize(20).fontColor(['#FF3B30']).margin({ right: 12 })
-                        Text('删除虚拟机').fontSize(15).fontColor('#FF3B30').layoutWeight(1)
+                      AccessibleActionContainer({
+                        label: '删除虚拟机',
+                        minHeight: 52,
+                        containerRadius: 0,
+                        onActivate: (): void => { this.deleteVM(this.getSelectedVM()!) }
+                      }) {
+                        Row() {
+                          SymbolGlyph($r('sys.symbol.trash')).fontSize(20).fontColor(['#FF3B30']).margin({ right: 12 }).accessibilityLevel('no')
+                          Text('删除虚拟机').fontSize(15).fontColor('#FF3B30').layoutWeight(1)
+                        }
+                        .width('100%')
+                        .height(52)
                       }
-                      .width('100%')
-                      .height(52)
-                      .onClick((): void => { this.deleteVM(this.getSelectedVM()!) })
                     }.padding({ left: 16, right: 16 }).backgroundColor($r('app.color.card_background')).borderRadius(16)
                     
                   }.width('100%').padding({ left: 24, right: 24, top: 16, bottom: 24 })
@@ -2778,19 +2981,37 @@ struct Index {
               // 实用工具
               Column() {
                 Text('实用工具').fontSize(13).fontColor($r('app.color.text_secondary')).fontWeight(FontWeight.Medium).margin({ bottom: 16 }).width('100%')
-            Row() {
+                Row({ space: MIN_TARGET_SPACING }) {
                   Column() {
-                    SymbolGlyph($r('sys.symbol.gearshape')).fontSize(28).fontColor([$r('app.color.accent')]).margin({ bottom: 8 })
-                    Text('设备检测').fontSize(13).fontColor($r('app.color.text_primary'))
-                    Text('JIT/KVM状态').fontSize(11).fontColor($r('app.color.text_secondary'))
-                  }.layoutWeight(1).alignItems(HorizontalAlign.Center).onClick((): void => { this.openSheet('status') })
+                    AccessibleActionContainer({
+                      label: '设备检测，JIT/KVM状态',
+                      containerRadius: 12,
+                      containerPadding: { top: 8, bottom: 8 },
+                      onActivate: (): void => { this.openSheet('status') }
+                    }) {
+                      Column() {
+                        SymbolGlyph($r('sys.symbol.gearshape')).fontSize(28).fontColor([$r('app.color.accent')]).margin({ bottom: 8 }).accessibilityLevel('no')
+                        Text('设备检测').fontSize(13).fontColor($r('app.color.text_primary'))
+                        Text('JIT/KVM状态').fontSize(11).fontColor($r('app.color.text_secondary'))
+                      }.width('100%').alignItems(HorizontalAlign.Center)
+                    }
+                  }.layoutWeight(1)
                   Column() {
-                    SymbolGlyph($r('sys.symbol.doc_text')).fontSize(28).fontColor(['#FF9500']).margin({ bottom: 8 })
-                    Text('日志查看').fontSize(13).fontColor($r('app.color.text_primary'))
-                    Text('导出诊断日志').fontSize(11).fontColor($r('app.color.text_secondary'))
-                  }.layoutWeight(1).alignItems(HorizontalAlign.Center).onClick((): void => { this.exportLogs() })
+                    AccessibleActionContainer({
+                      label: '日志查看，导出诊断日志',
+                      containerRadius: 12,
+                      containerPadding: { top: 8, bottom: 8 },
+                      onActivate: (): void => { this.exportLogs() }
+                    }) {
+                      Column() {
+                        SymbolGlyph($r('sys.symbol.doc_text')).fontSize(28).fontColor(['#FF9500']).margin({ bottom: 8 }).accessibilityLevel('no')
+                        Text('日志查看').fontSize(13).fontColor($r('app.color.text_primary'))
+                        Text('导出诊断日志').fontSize(11).fontColor($r('app.color.text_secondary'))
+                      }.width('100%').alignItems(HorizontalAlign.Center)
+                    }
+                  }.layoutWeight(1)
                   Column() {
-                    SymbolGlyph($r('sys.symbol.folder')).fontSize(28).fontColor(['#34C759']).margin({ bottom: 8 })
+                    SymbolGlyph($r('sys.symbol.folder')).fontSize(28).fontColor(['#34C759']).margin({ bottom: 8 }).accessibilityLevel('no')
                     Text('ISO 管理').fontSize(13).fontColor($r('app.color.text_primary'))
                     Text('镜像文件').fontSize(11).fontColor($r('app.color.text_secondary'))
                   }.layoutWeight(1).alignItems(HorizontalAlign.Center)
@@ -2799,17 +3020,21 @@ struct Index {
 
               // 设置
               Column() {
-                Row() {
-                  SymbolGlyph($r('sys.symbol.gearshape')).fontSize(20).fontColor([$r('app.color.text_secondary')]).margin({ right: 12 })
-                  Text('设置').fontSize(15).fontColor($r('app.color.text_primary')).layoutWeight(1)
-                  SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(16).fontColor([$r('app.color.text_tertiary')])
-                }.width('100%').height(52)
-              }
-              .padding({ left: 16, right: 16 })
-              .backgroundColor($r('app.color.card_background'))
-              .borderRadius(16)
-              .margin({ bottom: 16 })
-              .onClick((): void => { this.openSheet('settings') })
+                AccessibleActionContainer({
+                  label: '设置',
+                  containerBgColor: $r('app.color.card_background'),
+                  containerRadius: 16,
+                  containerPadding: { left: 16, right: 16, top: 14, bottom: 14 },
+                  minHeight: 52,
+                  onActivate: (): void => { this.openSheet('settings') }
+                }) {
+                  Row() {
+                    SymbolGlyph($r('sys.symbol.gearshape')).fontSize(20).fontColor([$r('app.color.text_secondary')]).margin({ right: 12 }).accessibilityLevel('no')
+                    Text('设置').fontSize(15).fontColor($r('app.color.text_primary')).layoutWeight(1)
+                    SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(16).fontColor([$r('app.color.text_tertiary')]).accessibilityLevel('no')
+                  }.width('100%')
+                }
+              }.width('100%').margin({ bottom: 16 })
 
               // 关于
               Column() {
@@ -2832,6 +3057,9 @@ struct Index {
           }.layoutWeight(1)
         } // 结束展开模式的 else
       }.width('100%').height('100%')
+      .enabled(!this.showCommandPalette)
+      .focusable(!this.showCommandPalette)
+      .accessibilityLevel(this.showCommandPalette ? 'no-hide-descendants' : 'auto')
       // ========== 系统半模态弹窗（统一使用一个 bindSheet） ==========
       .bindSheet(
         this.sheetVisible,
@@ -2861,11 +3089,11 @@ struct Index {
             status: vm.status,
             osType: vm.osType
           })),
-          onClose: (): void => { this.showCommandPalette = false },
+          onClose: (): void => { this.handleCommandPaletteClose() },
           onNavigateToVm: (vmId: string): void => {
             this.selectedVmId = vmId
             this.currentTab = 0
-            this.showCommandPalette = false
+            this.handleCommandPaletteClose()
           },
           onExecuteInVm: (vmName: string, command: string): void => {
             hilog.info(0x0000, 'INDEX', '在 VM %{public}s 执行命令: %{public}s', vmName, command)
@@ -2873,6 +3101,7 @@ struct Index {
             promptAction.showToast({ message: `执行: ${command}` })
           },
           onCreateVm: (): void => {
+            this.paletteFocusState = markModalHandoff(this.paletteFocusState)
             this.showCommandPalette = false
             this.openWizard()
           },
@@ -2880,6 +3109,7 @@ struct Index {
             const vm = this.vms.find((v: VMMeta): boolean => v.id === vmId)
             if (vm) {
               // 命令面板触发的 /vm.start 打开启动模式选择面板
+              this.paletteFocusState = markModalHandoff(this.paletteFocusState)
               this.showCommandPalette = false
               this.startTargetVM = vm
               this.openSheet('startMode')
@@ -2896,11 +3126,13 @@ struct Index {
             }
           },
           onOpenConsole: (vmId: string): void => {
+            this.paletteFocusState = markModalHandoff(this.paletteFocusState)
             this.showCommandPalette = false
             this.openConsole(vmId)
           },
           onExportLogs: (): void => { this.exportLogs() },
           onOpenSettings: (): void => {
+            this.paletteFocusState = markModalHandoff(this.paletteFocusState)
             this.showCommandPalette = false
             this.currentSheet = 'settings'
             this.sheetVisible = true
@@ -2910,6 +3142,18 @@ struct Index {
     }
     .width('100%')
     .height('100%')
+    .onKeyEvent((event: KeyEvent): void => {
+      if (event.type === KeyType.Down && event.keyCode === KeyCode.KEYCODE_C) {
+        const hasCtrlAlt = event.getModifierKeyState ? event.getModifierKeyState(['Ctrl', 'Alt']) : false
+        if (hasCtrlAlt) {
+          if (this.showCommandPalette) {
+            this.handleCommandPaletteClose()
+          } else {
+            this.openCommandPalette(this.showCustomTitleBar ? 'titlebar_search_trigger' : 'sidebar_search_trigger')
+          }
+        }
+      }
+    })
   }
 
   // 半模态内容 Builder（根据 currentSheet 类型渲染不同内容）
@@ -2964,8 +3208,17 @@ struct Index {
       // 标题栏
       Row() {
         Text('串口控制台 (TTL)').fontSize(18).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary')).layoutWeight(1)
-        SymbolGlyph($r('sys.symbol.xmark')).fontSize(20).fontColor([$r('app.color.text_secondary')])
-          .onClick((): void => { this.closeSheet() }).padding(8)
+        AccessibleIconButton({
+          label: $r('app.string.a11y_close_dialog'),
+          symbol: $r('sys.symbol.xmark'),
+          iconSize: 20,
+          iconColor: $r('app.color.text_secondary'),
+          visualSize: 36,
+          touchWidth: STANDARD_TOUCH_TARGET,
+          touchHeight: STANDARD_TOUCH_TARGET,
+          useResponseRegion: true,
+          onActivate: (): void => { this.closeSheet() }
+        })
       }.width('100%').margin({ bottom: 8 })
       
       // 日志显示区
@@ -2986,8 +3239,9 @@ struct Index {
       Row() {
         TextInput({ text: this.consoleInput, placeholder: '输入命令...' })
           .layoutWeight(1)
-          .height(40)
+          .height(STANDARD_TOUCH_TARGET)
           .backgroundColor($r('app.color.sidebar_background'))
+          .accessibilityText($r('app.string.a11y_console_command_input'))
           .onChange((val: string) => { this.consoleInput = val })
           .onSubmit(() => {
             if (this.consoleInput) {
@@ -2998,8 +3252,9 @@ struct Index {
         
         Button('发送')
           .type(ButtonType.Capsule)
-          .height(36)
+          .height(STANDARD_TOUCH_TARGET)
           .margin({ left: 8 })
+          .attributeModifier(new MinTouchTargetModifier())
           .onClick(() => {
             if (this.consoleInput) {
               QemuVMManager.getInstance().writeToVmConsole(this.consoleInput + '\n')
@@ -3017,8 +3272,17 @@ struct Index {
       // 标题栏
       Row() {
         Text('虚拟机设置').fontSize(18).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary')).layoutWeight(1)
-        SymbolGlyph($r('sys.symbol.xmark')).fontSize(20).fontColor([$r('app.color.text_secondary')])
-          .onClick((): void => { this.closeSheet() }).padding(8)
+        AccessibleIconButton({
+          label: $r('app.string.a11y_close_dialog'),
+          symbol: $r('sys.symbol.xmark'),
+          iconSize: 20,
+          iconColor: $r('app.color.text_secondary'),
+          visualSize: 36,
+          touchWidth: STANDARD_TOUCH_TARGET,
+          touchHeight: STANDARD_TOUCH_TARGET,
+          useResponseRegion: true,
+          onActivate: (): void => { this.closeSheet() }
+        })
       }.width('100%').margin({ bottom: 16 })
       
       if (this.getSelectedVM()) {
@@ -3066,17 +3330,19 @@ struct Index {
         
         // ISO 镜像
         Row() {
-          SymbolGlyph($r('sys.symbol.opticaldisc')).fontSize(20).fontColor([$r('app.color.accent')]).margin({ right: 12 })
+          SymbolGlyph($r('sys.symbol.opticaldisc')).fontSize(20).fontColor([$r('app.color.accent')]).margin({ right: 12 }).accessibilityLevel('no')
           Column() {
             Text('ISO 镜像').fontSize(14).fontColor($r('app.color.text_primary'))
             Text(this.getSelectedVM()!.config.isoPath || '未挂载').fontSize(11).fontColor($r('app.color.text_tertiary')).margin({ top: 2 }).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-          Button(this.getSelectedVM()!.config.isoPath ? '更换' : '选择').type(ButtonType.Capsule).height(28).fontSize(12).backgroundColor($r('app.color.accent'))
+          Button(this.getSelectedVM()!.config.isoPath ? '更换' : '选择').type(ButtonType.Capsule).height(STANDARD_TOUCH_TARGET).fontSize(12).backgroundColor($r('app.color.accent'))
+            .attributeModifier(new MinTouchTargetModifier())
             .onClick(() => { this.pickIsoForVm(this.getSelectedVM()!) })
-          Button('弹出').type(ButtonType.Capsule).height(28).fontSize(12).backgroundColor($r('app.color.sidebar_background')).fontColor($r('app.color.text_primary')).margin({ left: 8 })
+          Button('弹出').type(ButtonType.Capsule).height(STANDARD_TOUCH_TARGET).fontSize(12).backgroundColor($r('app.color.sidebar_background')).fontColor($r('app.color.text_primary')).margin({ left: 8 })
+            .attributeModifier(new MinTouchTargetModifier())
             .enabled(!!this.getSelectedVM()!.config.isoPath)
             .onClick(() => { this.ejectIso(this.getSelectedVM()!) })
-        }.width('100%').height(56).padding({ left: 12, right: 12 }).backgroundColor($r('app.color.sidebar_background')).borderRadius(10).margin({ bottom: 16 })
+        }.width('100%').minHeight(56).padding({ left: 12, right: 12, top: 6, bottom: 6 }).backgroundColor($r('app.color.sidebar_background')).borderRadius(10).margin({ bottom: 16 })
         
         // 高级设置
         Text('高级').fontSize(13).fontColor($r('app.color.text_secondary')).fontWeight(FontWeight.Medium).margin({ bottom: 12 }).width('100%')
@@ -3111,8 +3377,17 @@ struct Index {
       // 标题栏
       Row() {
         Text('快捷方式启动').fontSize(18).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary')).layoutWeight(1)
-        SymbolGlyph($r('sys.symbol.xmark')).fontSize(20).fontColor([$r('app.color.text_secondary')])
-          .onClick((): void => { this.closeSheet() }).padding(8)
+        AccessibleIconButton({
+          label: $r('app.string.a11y_close_dialog'),
+          symbol: $r('sys.symbol.xmark'),
+          iconSize: 20,
+          iconColor: $r('app.color.text_secondary'),
+          visualSize: 36,
+          touchWidth: STANDARD_TOUCH_TARGET,
+          touchHeight: STANDARD_TOUCH_TARGET,
+          useResponseRegion: true,
+          onActivate: (): void => { this.closeSheet() }
+        })
       }.width('100%').margin({ bottom: 12 })
 
       // 当前槽位说明
@@ -3123,26 +3398,36 @@ struct Index {
       Text('请选择要启动的虚拟机').fontSize(14).fontColor($r('app.color.text_secondary')).margin({ bottom: 8 }).width('100%')
       Column() {
         ForEach(this.vms, (vm: VMMeta) => {
-          Row() {
-            Column() {
-              Text(vm.name)
-                .fontSize(15)
-                .fontColor(this.shortcutSelectedVmId === vm.id ? $r('app.color.accent') : $r('app.color.text_primary'))
+          Column() {
+            AccessibleActionContainer({
+              label: `${vm.name}，${getStatusDisplayName(vm.status)}`,
+              isSelected: this.shortcutSelectedVmId === vm.id,
+              containerBgColor: this.shortcutSelectedVmId === vm.id ? $r('app.color.selection_surface') : $r('app.color.card_background'),
+              containerRadius: 10,
+              containerPadding: 12,
+              containerBorderWidth: this.shortcutSelectedVmId === vm.id ? 2 : 1,
+              containerBorderColor: this.shortcutSelectedVmId === vm.id ? $r('app.color.selection_border') : $r('app.color.divider'),
+              onActivate: (): void => { this.shortcutSelectedVmId = vm.id }
+            }) {
               Row() {
-                Circle().width(8).height(8).fill(vm.status === 'running' ? '#34C759' : $r('app.color.text_tertiary')).margin({ right: 6 })
-                Text(getStatusDisplayName(vm.status)).fontSize(12).fontColor($r('app.color.text_secondary'))
-              }.margin({ top: 2 })
-            }.layoutWeight(1)
-            if (this.shortcutSelectedVmId === vm.id) {
-              SymbolGlyph($r('sys.symbol.checkmark')).fontSize(16).fontColor([$r('app.color.accent')])
+                Column() {
+                  Text(vm.name)
+                    .fontSize(15)
+                    .fontWeight(this.shortcutSelectedVmId === vm.id ? FontWeight.SemiBold : FontWeight.Normal)
+                    .fontColor(this.shortcutSelectedVmId === vm.id ? $r('app.color.accent') : $r('app.color.text_primary'))
+                  Row() {
+                    Circle().width(8).height(8).fill(vm.status === 'running' ? '#34C759' : $r('app.color.text_tertiary')).margin({ right: 6 }).accessibilityLevel('no')
+                    Text(getStatusDisplayName(vm.status)).fontSize(12).fontColor($r('app.color.text_secondary'))
+                  }.margin({ top: 2 })
+                }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+                if (this.shortcutSelectedVmId === vm.id) {
+                  SymbolGlyph($r('sys.symbol.checkmark')).fontSize(16).fontColor([$r('app.color.accent')]).accessibilityLevel('no')
+                }
+              }.width('100%')
             }
           }
           .width('100%')
-          .padding(12)
-          .backgroundColor(this.shortcutSelectedVmId === vm.id ? $r('app.color.sidebar_item_selected') : $r('app.color.card_background'))
-          .borderRadius(10)
           .margin({ bottom: 8 })
-          .onClick((): void => { this.shortcutSelectedVmId = vm.id })
         })
       }.width('100%').margin({ bottom: 16 })
 
@@ -3150,20 +3435,29 @@ struct Index {
       Text('启动方式').fontSize(14).fontColor($r('app.color.text_secondary')).margin({ bottom: 8 }).width('100%')
       // 第一行：增强启动 / 普通启动
       Row() {
-        Button('🖥️ 普通 (VNC)').type(ButtonType.Capsule).height(36).layoutWeight(1).backgroundColor(this.shortcutMode === 'standard' ? '#FF9500' : $r('app.color.sidebar_background'))
+        Button(this.shortcutMode === 'standard' ? '✓ 🖥️ 普通 (VNC)' : '🖥️ 普通 (VNC)')
+          .type(ButtonType.Capsule).height(STANDARD_TOUCH_TARGET).layoutWeight(1)
+          .backgroundColor(this.shortcutMode === 'standard' ? '#FF9500' : $r('app.color.sidebar_background'))
           .fontColor(this.shortcutMode === 'standard' ? Color.White : $r('app.color.text_primary'))
+          .border({ width: this.shortcutMode === 'standard' ? 2 : 0, color: $r('app.color.selection_border') })
+          .accessibilitySelected(this.shortcutMode === 'standard')
           .onClick((): void => { this.shortcutMode = 'standard' })
       }.width('100%').margin({ bottom: 8 })
       // 第二行：安装模式 / 调试模式
-      Row() {
-        Button('📀 安装 (VNC)').type(ButtonType.Capsule).height(36).layoutWeight(1)
+      Row({ space: MIN_TARGET_SPACING }) {
+        Button(this.shortcutMode === 'install' ? '✓ 📀 安装 (VNC)' : '📀 安装 (VNC)')
+          .type(ButtonType.Capsule).height(STANDARD_TOUCH_TARGET).layoutWeight(1)
           .backgroundColor(this.shortcutMode === 'install' ? '#34C759' : $r('app.color.sidebar_background'))
           .fontColor(this.shortcutMode === 'install' ? Color.White : $r('app.color.text_primary'))
+          .border({ width: this.shortcutMode === 'install' ? 2 : 0, color: $r('app.color.selection_border') })
+          .accessibilitySelected(this.shortcutMode === 'install')
           .onClick((): void => { this.shortcutMode = 'install' })
-        Button('🔧 调试 (串口)').type(ButtonType.Capsule).height(36).layoutWeight(1).margin({ left: 8 })
-          .backgroundColor(this.shortcutMode === 'debug' ? $r('app.color.sidebar_background') : $r('app.color.sidebar_background'))
+        Button(this.shortcutMode === 'debug' ? '✓ 🔧 调试 (串口)' : '🔧 调试 (串口)')
+          .type(ButtonType.Capsule).height(STANDARD_TOUCH_TARGET).layoutWeight(1)
+          .backgroundColor(this.shortcutMode === 'debug' ? $r('app.color.selection_surface') : $r('app.color.sidebar_background'))
           .fontColor($r('app.color.text_primary'))
-          .border({ width: this.shortcutMode === 'debug' ? 2 : 0, color: $r('app.color.accent') })
+          .border({ width: this.shortcutMode === 'debug' ? 2 : 0, color: $r('app.color.selection_border') })
+          .accessibilitySelected(this.shortcutMode === 'debug')
           .onClick((): void => { this.shortcutMode = 'debug' })
       }.width('100%').margin({ bottom: 20 })
 
@@ -3214,8 +3508,17 @@ struct Index {
       // 标题
       Row() {
         Text('设置').fontSize(20).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary')).layoutWeight(1)
-        SymbolGlyph($r('sys.symbol.xmark')).fontSize(20).fontColor([$r('app.color.text_secondary')])
-          .onClick((): void => { this.closeSheet() }).padding(8)
+        AccessibleIconButton({
+          label: $r('app.string.a11y_close_dialog'),
+          symbol: $r('sys.symbol.xmark'),
+          iconSize: 20,
+          iconColor: $r('app.color.text_secondary'),
+          visualSize: 36,
+          touchWidth: STANDARD_TOUCH_TARGET,
+          touchHeight: STANDARD_TOUCH_TARGET,
+          useResponseRegion: true,
+          onActivate: (): void => { this.closeSheet() }
+        })
       }.width('100%').margin({ bottom: 24 })
 
       Scroll() {
@@ -3233,35 +3536,47 @@ struct Index {
 
           // 默认内存
           Column() {
-            Row() {
-              Text('默认内存').fontSize(15).fontColor($r('app.color.text_primary'))
-              Blank()
-              Text(`${(this.settingsDefaultMemory / 1024).toFixed(0)} GB`).fontSize(14).fontColor($r('app.color.text_tertiary'))
-            }.width('100%').margin({ bottom: 8 })
-            Slider({ value: this.settingsDefaultMemory, min: 1024, max: 16384, step: 1024 })
-              .onChange((v: number): void => { this.settingsDefaultMemory = v })
+            LabeledFormField({
+              label: $r('app.string.a11y_vm_memory_slider'),
+              valueText: `${(this.settingsDefaultMemory / 1024).toFixed(0)} GB`,
+              labelFontSize: 15,
+              valueColor: $r('app.color.text_tertiary'),
+              bottomMargin: 0
+            }) {
+              Slider({ value: this.settingsDefaultMemory, min: 1024, max: 16384, step: 1024 })
+                .accessibilityText($r('app.string.a11y_vm_memory_slider'))
+                .onChange((v: number): void => { this.settingsDefaultMemory = v })
+            }
           }.padding(16).backgroundColor($r('app.color.sidebar_background')).borderRadius(12).margin({ bottom: 8 })
 
           // 默认磁盘
           Column() {
-            Row() {
-              Text('默认磁盘').fontSize(15).fontColor($r('app.color.text_primary'))
-              Blank()
-              Text(`${this.settingsDefaultDisk} GB`).fontSize(14).fontColor($r('app.color.text_tertiary'))
-            }.width('100%').margin({ bottom: 8 })
-            Slider({ value: this.settingsDefaultDisk, min: 16, max: 256, step: 8 })
-              .onChange((v: number): void => { this.settingsDefaultDisk = v })
+            LabeledFormField({
+              label: $r('app.string.a11y_vm_disk_slider'),
+              valueText: `${this.settingsDefaultDisk} GB`,
+              labelFontSize: 15,
+              valueColor: $r('app.color.text_tertiary'),
+              bottomMargin: 0
+            }) {
+              Slider({ value: this.settingsDefaultDisk, min: 16, max: 256, step: 8 })
+                .accessibilityText($r('app.string.a11y_vm_disk_slider'))
+                .onChange((v: number): void => { this.settingsDefaultDisk = v })
+            }
           }.padding(16).backgroundColor($r('app.color.sidebar_background')).borderRadius(12).margin({ bottom: 8 })
 
           // 默认 CPU 核心数
           Column() {
-            Row() {
-              Text('CPU 核心数').fontSize(15).fontColor($r('app.color.text_primary'))
-              Blank()
-              Text(`${this.settingsDefaultCpu} 核`).fontSize(14).fontColor($r('app.color.text_tertiary'))
-            }.width('100%').margin({ bottom: 8 })
-            Slider({ value: this.settingsDefaultCpu, min: 1, max: 8, step: 1 })
-              .onChange((v: number): void => { this.settingsDefaultCpu = v })
+            LabeledFormField({
+              label: $r('app.string.a11y_vm_cpu_slider'),
+              valueText: `${this.settingsDefaultCpu} 核`,
+              labelFontSize: 15,
+              valueColor: $r('app.color.text_tertiary'),
+              bottomMargin: 0
+            }) {
+              Slider({ value: this.settingsDefaultCpu, min: 1, max: 8, step: 1 })
+                .accessibilityText($r('app.string.a11y_vm_cpu_slider'))
+                .onChange((v: number): void => { this.settingsDefaultCpu = v })
+            }
           }.padding(16).backgroundColor($r('app.color.sidebar_background')).borderRadius(12).margin({ bottom: 16 })
 
           // 其他设置
@@ -3269,26 +3584,38 @@ struct Index {
 
           // 默认显示方式
           Column() {
-            Text('启动虚拟机时使用').fontSize(15).fontColor($r('app.color.text_primary')).width('100%').margin({ bottom: 12 })
-            Row() {
+            LabeledFormField({
+              label: '启动虚拟机时使用',
+              helperText: '当前版本使用 VNC 图形模式',
+              labelFontSize: 15,
+              bottomMargin: 0
+            }) {
               Row() {
-                Radio({ value: 'vnc', group: 'displayMode' })
-                  .checked(this.settingsDefaultDisplay === 'vnc')
-                  .onChange((isChecked: boolean): void => { if (isChecked) this.settingsDefaultDisplay = 'vnc' })
-                Text('VNC').fontSize(14).fontColor($r('app.color.text_primary')).margin({ left: 8 })
-              }.layoutWeight(1)
-            }.width('100%')
-            Text('当前版本使用 VNC 图形模式').fontSize(12).fontColor($r('app.color.text_tertiary')).width('100%').margin({ top: 8 })
+                Row() {
+                  Radio({ value: 'vnc', group: 'displayMode' })
+                    .checked(this.settingsDefaultDisplay === 'vnc')
+                    .accessibilityText('VNC 图形模式')
+                    .onChange((isChecked: boolean): void => { if (isChecked) this.settingsDefaultDisplay = 'vnc' })
+                  Text('VNC').fontSize(14).fontColor($r('app.color.text_primary')).margin({ left: 8 })
+                }.layoutWeight(1)
+              }.width('100%')
+            }
           }.padding({ left: 16, right: 16, top: 12, bottom: 12 }).backgroundColor($r('app.color.sidebar_background')).borderRadius(12).margin({ bottom: 8 })
 
           // 安装完成后自动打开显示
           Column() {
-            Row() {
-              Text('创建后自动打开').fontSize(15).fontColor($r('app.color.text_primary')).layoutWeight(1)
+            LabeledFormField({
+              label: $r('app.string.a11y_settings_auto_open_vnc'),
+              helperText: '创建虚拟机后自动打开显示器',
+              inline: true,
+              groupAccessibility: false,
+              labelFontSize: 15,
+              bottomMargin: 0
+            }) {
               Toggle({ type: ToggleType.Switch, isOn: this.settingsAutoStartVnc })
+                .accessibilityText($r('app.string.a11y_settings_auto_open_vnc'))
                 .onChange((isOn: boolean): void => { this.settingsAutoStartVnc = isOn })
-            }.width('100%').height(48)
-            Text('创建虚拟机后自动打开显示器').fontSize(12).fontColor($r('app.color.text_tertiary')).width('100%')
+            }
           }.padding({ left: 16, right: 16, top: 12, bottom: 12 }).backgroundColor($r('app.color.sidebar_background')).borderRadius(12).margin({ bottom: 16 })
 
           // VNC 设置
@@ -3296,25 +3623,29 @@ struct Index {
           
           // VNC 端口设置
           Column() {
-            Row() {
-              Text('原生 VNC 端口 (RFB)').fontSize(15).fontColor($r('app.color.text_primary')).layoutWeight(1)
+            LabeledFormField({
+              label: $r('app.string.a11y_settings_vnc_port'),
+              helperText: '提示：原生端口为 QEMU VNC 的 RFB 协议端口',
+              inline: true,
+              groupAccessibility: false,
+              labelFontSize: 15,
+              bottomMargin: 0
+            }) {
               TextInput({ text: this.settingsVncNativePort.toString() })
-                .width(80)
-                .height(36)
+                .width(88)
+                .height(STANDARD_TOUCH_TARGET)
                 .type(InputType.Number)
                 .fontSize(14)
                 .textAlign(TextAlign.Center)
                 .backgroundColor($r('app.color.card_background'))
                 .borderRadius(8)
+                .accessibilityText($r('app.string.a11y_settings_vnc_port'))
                 .onChange((value: string): void => { 
                   const port = parseInt(value) || 5901
                   const p = Math.max(1024, Math.min(65535, port))
                   this.persistVncPort(p)
                 })
-            }.width('100%')
-            
-            Text('提示：原生端口为 QEMU VNC 的 RFB 协议端口')
-              .fontSize(11).fontColor($r('app.color.text_tertiary')).width('100%').margin({ top: 8 })
+            }
           }.padding({ left: 16, right: 16, top: 12, bottom: 12 }).backgroundColor($r('app.color.sidebar_background')).borderRadius(12)
 
         }.width('100%')

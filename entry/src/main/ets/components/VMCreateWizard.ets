@@ -8,6 +8,15 @@
 
 import filePicker from '@ohos.file.picker'
 import hilog from '@ohos.hilog'
+import { AccessibleActionContainer } from './AccessibleControls'
+import { AccessibleStepIndicator } from './AccessibleStepIndicator'
+import { SelectableChip } from './SelectableChip'
+import { LabeledFormField } from './LabeledFormField'
+import {
+  STANDARD_TOUCH_TARGET,
+  InlineLinkTouchTargetModifier,
+  MinTouchTargetModifier
+} from '../common/TouchTarget'
 
 // 向导步骤定义
 type WizardMode = 'normal' | 'advanced'
@@ -201,25 +210,23 @@ export struct VMCreateWizard {
       Text(this.getStepTitle()).fontSize(20).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
       Blank()
       if (this.currentStep !== 'done') {
-        Text('取消').fontSize(14).fontColor($r('app.color.accent'))
-          .onClick(() => this.onCancel())
+        Button('取消')
+          .type(ButtonType.Normal)
+          .fontSize(14)
+          .fontColor($r('app.color.accent'))
+          .backgroundColor(Color.Transparent)
+          .attributeModifier(new InlineLinkTouchTargetModifier())
+          .onClick((): void => this.onCancel())
       }
-    }.width('100%').margin({ bottom: 16 })
+    }.width('100%').margin({ bottom: 16 }).alignItems(VerticalAlign.Center)
   }
   
   @Builder ProgressIndicator() {
-    Row() {
-      ForEach(this.getSteps(), (step: string, index: number) => {
-        // 圆点
-        Circle({ width: 8, height: 8 })
-          .fill(this.getStepIndex() >= index ? $r('app.color.accent') : $r('app.color.divider'))
-        // 连接线
-        if (index < this.getSteps().length - 1) {
-          Line().width(24).height(2)
-            .backgroundColor(this.getStepIndex() > index ? $r('app.color.accent') : $r('app.color.divider'))
-        }
-      })
-    }.width('100%').justifyContent(FlexAlign.Center).margin({ bottom: 24 })
+    AccessibleStepIndicator({
+      steps: this.getSteps(),
+      currentIndex: Math.max(0, this.getStepIndex()),
+      stepTitle: this.getStepTitle()
+    })
   }
   
   // ========== 选择模式步骤 ==========
@@ -269,50 +276,54 @@ export struct VMCreateWizard {
       }
       
       // 普通模式
-      Row() {
-        Column() {
+      Column() {
+        AccessibleActionContainer({
+          label: '普通设置，快速创建，适合大多数用户',
+          containerBgColor: $r('app.color.card_background'),
+          containerRadius: 12,
+          containerPadding: 16,
+          onActivate: (): void => {
+            this.wizardMode = 'normal'
+            this.currentStep = 'arch'
+          }
+        }) {
           Row() {
-            SymbolGlyph($r('sys.symbol.wand_and_stars')).fontSize(24).fontColor([$r('app.color.accent')]).margin({ right: 12 })
+            SymbolGlyph($r('sys.symbol.wand_and_stars')).fontSize(24).fontColor([$r('app.color.accent')]).margin({ right: 12 }).accessibilityLevel('no')
             Column() {
               Text('普通设置').fontSize(16).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary'))
               Text('快速创建，适合大多数用户').fontSize(12).fontColor($r('app.color.text_tertiary')).margin({ top: 4 })
             }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-            SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(16).fontColor([$r('app.color.text_tertiary')])
+            SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(16).fontColor([$r('app.color.text_tertiary')]).accessibilityLevel('no')
           }.width('100%')
-        }.layoutWeight(1)
+        }
       }
-      .width('100%').padding(16)
-      .backgroundColor($r('app.color.card_background'))
-      .borderRadius(12).margin({ bottom: 12 })
-      .onClick(() => {
-        this.wizardMode = 'normal'
-        this.currentStep = 'arch'
-      })
+      .width('100%')
+      .margin({ bottom: 12 })
       
       // 高级模式
-      Row() {
-        Column() {
+      Column() {
+        AccessibleActionContainer({
+          label: '高级设置，自定义机器类型、显卡、网卡等',
+          containerBgColor: $r('app.color.card_background'),
+          containerRadius: 12,
+          containerPadding: 16,
+          onActivate: (): void => {
+            this.wizardMode = 'advanced'
+            // 高级模式从“架构”开始，让两种模式都能显式选择 CPU 架构
+            this.currentStep = 'arch'
+          }
+        }) {
           Row() {
-            SymbolGlyph($r('sys.symbol.gearshape')).fontSize(24).fontColor(['#FF9500']).margin({ right: 12 })
+            SymbolGlyph($r('sys.symbol.gearshape')).fontSize(24).fontColor(['#FF9500']).margin({ right: 12 }).accessibilityLevel('no')
             Column() {
               Text('高级设置').fontSize(16).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary'))
               Text('自定义机器类型、显卡、网卡等').fontSize(12).fontColor($r('app.color.text_tertiary')).margin({ top: 4 })
             }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-            SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(16).fontColor([$r('app.color.text_tertiary')])
+            SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(16).fontColor([$r('app.color.text_tertiary')]).accessibilityLevel('no')
           }.width('100%')
-        }.layoutWeight(1)
+        }
       }
-      .width('100%').padding(16)
-      .backgroundColor($r('app.color.card_background'))
-      .borderRadius(12)
-      .width('100%').padding(16)
-      .backgroundColor($r('app.color.card_background'))
-      .borderRadius(12)
-      .onClick(() => {
-        this.wizardMode = 'advanced'
-        // 高级模式从“架构”开始，让两种模式都能显式选择 CPU 架构
-        this.currentStep = 'arch'
-      })
+      .width('100%')
 
       // 高级设置下方的 KVM 不可用提示（仅在候选设备上展示）
       if (this.isKvmCandidateDevice) {
@@ -320,16 +331,20 @@ export struct VMCreateWizard {
           Text('KVM 设置在本构建不可用')
             .fontSize(12)
             .fontColor($r('app.color.text_tertiary'))
-          Text('查看详情')
+          Button('查看详情')
+            .type(ButtonType.Normal)
             .fontSize(12)
             .fontColor($r('app.color.accent'))
+            .backgroundColor(Color.Transparent)
+            .attributeModifier(new InlineLinkTouchTargetModifier())
             .margin({ left: 4 })
-            .onClick(() => {
+            .onClick((): void => {
               this.onShowKvmDetail()
             })
         }
         .width('100%')
         .margin({ top: 12 })
+        .alignItems(VerticalAlign.Center)
         .justifyContent(FlexAlign.Start)
       }
     }.width('100%')
@@ -388,41 +403,58 @@ export struct VMCreateWizard {
       Text('请选择 CPU 架构').fontSize(14).fontColor($r('app.color.text_secondary')).margin({ bottom: 20 })
       
       ForEach(this.archs, (arch: ArchOption) => {
-        Row() {
-          Column() {
+        Column() {
+          AccessibleActionContainer({
+            label: arch.supported ? arch.name : `${arch.name}，不可用`,
+            isSelected: this.selectedArch === arch.id,
+            isEnabled: arch.supported,
+            containerBgColor: this.selectedArch === arch.id ? $r('app.color.selection_surface') : $r('app.color.card_background'),
+            containerBorderColor: this.selectedArch === arch.id ? $r('app.color.selection_border') : $r('app.color.divider'),
+            containerBorderWidth: this.selectedArch === arch.id ? 2 : 1,
+            containerRadius: 12,
+            containerPadding: 16,
+            onActivate: (): void => {
+              if (arch.supported) {
+                this.selectedArch = arch.id
+              }
+            }
+          }) {
             Row() {
-              SymbolGlyph($r('sys.symbol.gearshape')).fontSize(24).fontColor([arch.supported ? $r('app.color.accent') : $r('app.color.text_tertiary')]).margin({ right: 12 })
-              Text(arch.name).fontSize(16).fontColor(arch.supported ? $r('app.color.text_primary') : $r('app.color.text_tertiary')).layoutWeight(1)
+              SymbolGlyph($r('sys.symbol.gearshape')).fontSize(24).fontColor([arch.supported ? $r('app.color.accent') : $r('app.color.text_tertiary')]).margin({ right: 12 }).accessibilityLevel('no')
+              Text(arch.name)
+                .fontSize(16)
+                .fontWeight(this.selectedArch === arch.id ? FontWeight.SemiBold : FontWeight.Normal)
+                .fontColor(arch.supported ? $r('app.color.text_primary') : $r('app.color.text_tertiary'))
+                .layoutWeight(1)
               if (this.selectedArch === arch.id) {
-                SymbolGlyph($r('sys.symbol.checkmark')).fontSize(16).fontColor([$r('app.color.accent')])
+                SymbolGlyph($r('sys.symbol.checkmark')).fontSize(16).fontColor([$r('app.color.selection_border')]).accessibilityLevel('no')
               }
               if (!arch.supported) {
                 Text('不可用').fontSize(12).fontColor($r('app.color.text_tertiary')).margin({ left: 8 })
               }
             }.width('100%')
-          }.layoutWeight(1)
-        }
-        .width('100%').padding(16)
-        .backgroundColor(this.selectedArch === arch.id ? $r('app.color.sidebar_background') : $r('app.color.card_background'))
-        .borderRadius(12).margin({ bottom: 8 })
-        .enabled(arch.supported)
-        .opacity(arch.supported ? 1 : 0.5)
-        .onClick(() => {
-          if (arch.supported) {
-            this.selectedArch = arch.id
           }
-        })
+        }
+        .width('100%')
+        .opacity(arch.supported ? 1 : 0.5)
+        .margin({ bottom: 8 })
       })
       
       // 切换到高级模式提示
       Row() {
         Text('想要更多控制？').fontSize(12).fontColor($r('app.color.text_tertiary'))
-        Text('切换到高级设置').fontSize(12).fontColor($r('app.color.accent')).margin({ left: 4 })
-          .onClick(() => {
+        Button('切换到高级设置')
+          .type(ButtonType.Normal)
+          .fontSize(12)
+          .fontColor($r('app.color.accent'))
+          .backgroundColor(Color.Transparent)
+          .attributeModifier(new InlineLinkTouchTargetModifier())
+          .margin({ left: 4 })
+          .onClick((): void => {
             this.wizardMode = 'advanced'
             this.currentStep = 'machine'
           })
-      }.width('100%').margin({ top: 16 }).justifyContent(FlexAlign.Center)
+      }.width('100%').margin({ top: 16 }).justifyContent(FlexAlign.Center).alignItems(VerticalAlign.Center)
     }.width('100%')
   }
   
@@ -431,35 +463,51 @@ export struct VMCreateWizard {
       Text('您想虚拟什么机器？').fontSize(14).fontColor($r('app.color.text_secondary')).margin({ bottom: 20 })
       
       ForEach(this.machineOptions.length > 0 ? this.machineOptions : this.defaultMachines, (machine: MachineOption) => {
-        Row() {
-          Column() {
+        Column() {
+          AccessibleActionContainer({
+            label: `${machine.name}，${machine.desc}`,
+            isSelected: this.selectedMachine === machine.id,
+            containerBgColor: this.selectedMachine === machine.id ? $r('app.color.selection_surface') : $r('app.color.card_background'),
+            containerBorderColor: this.selectedMachine === machine.id ? $r('app.color.selection_border') : $r('app.color.divider'),
+            containerBorderWidth: this.selectedMachine === machine.id ? 2 : 1,
+            containerRadius: 12,
+            containerPadding: 16,
+            onActivate: (): void => { this.selectedMachine = machine.id }
+          }) {
             Row() {
-              SymbolGlyph($r('sys.symbol.display')).fontSize(24).fontColor([$r('app.color.accent')]).margin({ right: 12 })
+              SymbolGlyph($r('sys.symbol.display')).fontSize(24).fontColor([$r('app.color.accent')]).margin({ right: 12 }).accessibilityLevel('no')
               Column() {
-                Text(machine.name).fontSize(16).fontColor($r('app.color.text_primary'))
+                Text(machine.name)
+                  .fontSize(16)
+                  .fontWeight(this.selectedMachine === machine.id ? FontWeight.SemiBold : FontWeight.Normal)
+                  .fontColor($r('app.color.text_primary'))
                 Text(machine.desc).fontSize(12).fontColor($r('app.color.text_tertiary')).margin({ top: 2 })
               }.alignItems(HorizontalAlign.Start).layoutWeight(1)
               if (this.selectedMachine === machine.id) {
-                SymbolGlyph($r('sys.symbol.checkmark')).fontSize(16).fontColor([$r('app.color.accent')])
+                SymbolGlyph($r('sys.symbol.checkmark')).fontSize(16).fontColor([$r('app.color.selection_border')]).accessibilityLevel('no')
               }
             }.width('100%')
-          }.layoutWeight(1)
+          }
         }
-        .width('100%').padding(16)
-        .backgroundColor(this.selectedMachine === machine.id ? $r('app.color.sidebar_background') : $r('app.color.card_background'))
-        .borderRadius(12).margin({ bottom: 8 })
-        .onClick(() => { this.selectedMachine = machine.id })
+        .width('100%')
+        .margin({ bottom: 8 })
       })
       
       // 切换回普通模式
       Row() {
         Text('太复杂了？').fontSize(12).fontColor($r('app.color.text_tertiary'))
-        Text('切换到普通设置').fontSize(12).fontColor($r('app.color.accent')).margin({ left: 4 })
-          .onClick(() => {
+        Button('切换到普通设置')
+          .type(ButtonType.Normal)
+          .fontSize(12)
+          .fontColor($r('app.color.accent'))
+          .backgroundColor(Color.Transparent)
+          .attributeModifier(new InlineLinkTouchTargetModifier())
+          .margin({ left: 4 })
+          .onClick((): void => {
             this.wizardMode = 'normal'
             this.currentStep = 'arch'
           })
-      }.width('100%').margin({ top: 16 }).justifyContent(FlexAlign.Center)
+      }.width('100%').margin({ top: 16 }).justifyContent(FlexAlign.Center).alignItems(VerticalAlign.Center)
     }.width('100%')
   }
   
@@ -468,24 +516,34 @@ export struct VMCreateWizard {
       Text('您想要什么显卡？').fontSize(14).fontColor($r('app.color.text_secondary')).margin({ bottom: 20 })
       
       ForEach(this.displayOptions.length > 0 ? this.displayOptions : this.displays, (display: DisplayOption) => {
-        Row() {
-          Column() {
+        Column() {
+          AccessibleActionContainer({
+            label: `${display.name}，${display.desc}`,
+            isSelected: this.selectedDisplay === display.id,
+            containerBgColor: this.selectedDisplay === display.id ? $r('app.color.selection_surface') : $r('app.color.card_background'),
+            containerBorderColor: this.selectedDisplay === display.id ? $r('app.color.selection_border') : $r('app.color.divider'),
+            containerBorderWidth: this.selectedDisplay === display.id ? 2 : 1,
+            containerRadius: 12,
+            containerPadding: 16,
+            onActivate: (): void => { this.selectedDisplay = display.id }
+          }) {
             Row() {
-              SymbolGlyph($r('sys.symbol.display')).fontSize(24).fontColor([$r('app.color.accent')]).margin({ right: 12 })
+              SymbolGlyph($r('sys.symbol.display')).fontSize(24).fontColor([$r('app.color.accent')]).margin({ right: 12 }).accessibilityLevel('no')
               Column() {
-                Text(display.name).fontSize(16).fontColor($r('app.color.text_primary'))
+                Text(display.name)
+                  .fontSize(16)
+                  .fontWeight(this.selectedDisplay === display.id ? FontWeight.SemiBold : FontWeight.Normal)
+                  .fontColor($r('app.color.text_primary'))
                 Text(display.desc).fontSize(12).fontColor($r('app.color.text_tertiary')).margin({ top: 2 })
               }.alignItems(HorizontalAlign.Start).layoutWeight(1)
               if (this.selectedDisplay === display.id) {
-                SymbolGlyph($r('sys.symbol.checkmark')).fontSize(16).fontColor([$r('app.color.accent')])
+                SymbolGlyph($r('sys.symbol.checkmark')).fontSize(16).fontColor([$r('app.color.selection_border')]).accessibilityLevel('no')
               }
             }.width('100%')
-          }.layoutWeight(1)
+          }
         }
-        .width('100%').padding(16)
-        .backgroundColor(this.selectedDisplay === display.id ? $r('app.color.sidebar_background') : $r('app.color.card_background'))
-        .borderRadius(12).margin({ bottom: 8 })
-        .onClick(() => { this.selectedDisplay = display.id })
+        .width('100%')
+        .margin({ bottom: 8 })
       })
     }.width('100%')
   }
@@ -495,24 +553,34 @@ export struct VMCreateWizard {
       Text('您想要什么网卡？').fontSize(14).fontColor($r('app.color.text_secondary')).margin({ bottom: 20 })
       
       ForEach(this.networkOptions.length > 0 ? this.networkOptions : this.networks, (network: NetworkOption) => {
-        Row() {
-          Column() {
+        Column() {
+          AccessibleActionContainer({
+            label: `${network.name}，${network.desc}`,
+            isSelected: this.selectedNetwork === network.id,
+            containerBgColor: this.selectedNetwork === network.id ? $r('app.color.selection_surface') : $r('app.color.card_background'),
+            containerBorderColor: this.selectedNetwork === network.id ? $r('app.color.selection_border') : $r('app.color.divider'),
+            containerBorderWidth: this.selectedNetwork === network.id ? 2 : 1,
+            containerRadius: 12,
+            containerPadding: 16,
+            onActivate: (): void => { this.selectedNetwork = network.id }
+          }) {
             Row() {
-              SymbolGlyph($r('sys.symbol.wifi')).fontSize(24).fontColor([$r('app.color.accent')]).margin({ right: 12 })
+              SymbolGlyph($r('sys.symbol.wifi')).fontSize(24).fontColor([$r('app.color.accent')]).margin({ right: 12 }).accessibilityLevel('no')
               Column() {
-                Text(network.name).fontSize(16).fontColor($r('app.color.text_primary'))
+                Text(network.name)
+                  .fontSize(16)
+                  .fontWeight(this.selectedNetwork === network.id ? FontWeight.SemiBold : FontWeight.Normal)
+                  .fontColor($r('app.color.text_primary'))
                 Text(network.desc).fontSize(12).fontColor($r('app.color.text_tertiary')).margin({ top: 2 })
               }.alignItems(HorizontalAlign.Start).layoutWeight(1)
               if (this.selectedNetwork === network.id) {
-                SymbolGlyph($r('sys.symbol.checkmark')).fontSize(16).fontColor([$r('app.color.accent')])
+                SymbolGlyph($r('sys.symbol.checkmark')).fontSize(16).fontColor([$r('app.color.selection_border')]).accessibilityLevel('no')
               }
             }.width('100%')
-          }.layoutWeight(1)
+          }
         }
-        .width('100%').padding(16)
-        .backgroundColor(this.selectedNetwork === network.id ? $r('app.color.sidebar_background') : $r('app.color.card_background'))
-        .borderRadius(12).margin({ bottom: 8 })
-        .onClick(() => { this.selectedNetwork = network.id })
+        .width('100%')
+        .margin({ bottom: 8 })
       })
     }.width('100%')
   }
@@ -522,24 +590,34 @@ export struct VMCreateWizard {
       Text('您想要什么声卡？').fontSize(14).fontColor($r('app.color.text_secondary')).margin({ bottom: 20 })
       
       ForEach(this.audioOptions.length > 0 ? this.audioOptions : this.audios, (audio: AudioOption) => {
-        Row() {
-          Column() {
+        Column() {
+          AccessibleActionContainer({
+            label: `${audio.name}，${audio.desc}`,
+            isSelected: this.selectedAudio === audio.id,
+            containerBgColor: this.selectedAudio === audio.id ? $r('app.color.selection_surface') : $r('app.color.card_background'),
+            containerBorderColor: this.selectedAudio === audio.id ? $r('app.color.selection_border') : $r('app.color.divider'),
+            containerBorderWidth: this.selectedAudio === audio.id ? 2 : 1,
+            containerRadius: 12,
+            containerPadding: 16,
+            onActivate: (): void => { this.selectedAudio = audio.id }
+          }) {
             Row() {
-              SymbolGlyph($r('sys.symbol.speaker_wave_2')).fontSize(24).fontColor([$r('app.color.accent')]).margin({ right: 12 })
+              SymbolGlyph($r('sys.symbol.speaker_wave_2')).fontSize(24).fontColor([$r('app.color.accent')]).margin({ right: 12 }).accessibilityLevel('no')
               Column() {
-                Text(audio.name).fontSize(16).fontColor($r('app.color.text_primary'))
+                Text(audio.name)
+                  .fontSize(16)
+                  .fontWeight(this.selectedAudio === audio.id ? FontWeight.SemiBold : FontWeight.Normal)
+                  .fontColor($r('app.color.text_primary'))
                 Text(audio.desc).fontSize(12).fontColor($r('app.color.text_tertiary')).margin({ top: 2 })
               }.alignItems(HorizontalAlign.Start).layoutWeight(1)
               if (this.selectedAudio === audio.id) {
-                SymbolGlyph($r('sys.symbol.checkmark')).fontSize(16).fontColor([$r('app.color.accent')])
+                SymbolGlyph($r('sys.symbol.checkmark')).fontSize(16).fontColor([$r('app.color.selection_border')]).accessibilityLevel('no')
               }
             }.width('100%')
-          }.layoutWeight(1)
+          }
         }
-        .width('100%').padding(16)
-        .backgroundColor(this.selectedAudio === audio.id ? $r('app.color.sidebar_background') : $r('app.color.card_background'))
-        .borderRadius(12).margin({ bottom: 8 })
-        .onClick(() => { this.selectedAudio = audio.id })
+        .width('100%')
+        .margin({ bottom: 8 })
       })
     }.width('100%')
   }
@@ -552,27 +630,31 @@ export struct VMCreateWizard {
       Text(`${(this.memoryMB / 1024).toFixed(0)} GB`).fontSize(48).fontWeight(FontWeight.Bold).fontColor($r('app.color.accent')).margin({ bottom: 16 })
       
       // 滑块
-      Column() {
+      LabeledFormField({
+        label: $r('app.string.a11y_vm_memory_slider'),
+        valueText: `${(this.memoryMB / 1024).toFixed(0)} GB`,
+        bottomMargin: 24
+      }) {
         Slider({ value: this.memoryMB, min: 1024, max: 16384, step: 1024 })
+          .accessibilityText($r('app.string.a11y_vm_memory_slider'))
+          .accessibilityDescription(`${(this.memoryMB / 1024).toFixed(0)} GB`)
           .onChange((v: number) => { this.memoryMB = v })
         Row() {
           Text('1 GB').fontSize(12).fontColor($r('app.color.text_tertiary'))
           Blank()
           Text('16 GB').fontSize(12).fontColor($r('app.color.text_tertiary'))
         }.width('100%')
-      }.width('100%').margin({ bottom: 24 })
+      }
       
       // 快捷选项
       Text('快捷选择').fontSize(13).fontColor($r('app.color.text_secondary')).width('100%').margin({ bottom: 12 })
       Flex({ wrap: FlexWrap.Wrap }) {
         ForEach([2048, 4096, 6144, 8192, 12288, 16384], (mem: number) => {
-          Button(`${mem / 1024} GB`)
-            .type(ButtonType.Capsule)
-            .height(36)
-            .backgroundColor(this.memoryMB === mem ? $r('app.color.accent') : $r('app.color.card_background'))
-            .fontColor(this.memoryMB === mem ? Color.White : $r('app.color.text_primary'))
-            .margin({ right: 8, bottom: 8 })
-            .onClick(() => { this.memoryMB = mem })
+          SelectableChip({
+            label: `${mem / 1024} GB`,
+            isSelected: this.memoryMB === mem,
+            onSelect: (): void => { this.memoryMB = mem }
+          })
         })
       }.width('100%')
     }.width('100%').alignItems(HorizontalAlign.Center)
@@ -587,31 +669,35 @@ export struct VMCreateWizard {
         Text(`${this.diskSizeGB} GB`).fontSize(48).fontWeight(FontWeight.Bold).fontColor($r('app.color.accent')).margin({ bottom: 16 })
         
         // 滑块
-        Column() {
+        LabeledFormField({
+          label: $r('app.string.a11y_vm_disk_slider'),
+          valueText: `${this.diskSizeGB} GB`,
+          bottomMargin: 24
+        }) {
           Slider({ value: this.diskSizeGB, min: 16, max: 512, step: 8 })
+            .accessibilityText($r('app.string.a11y_vm_disk_slider'))
+            .accessibilityDescription(`${this.diskSizeGB} GB`)
             .onChange((v: number) => { this.diskSizeGB = v })
           Row() {
             Text('16 GB').fontSize(12).fontColor($r('app.color.text_tertiary'))
             Blank()
             Text('512 GB').fontSize(12).fontColor($r('app.color.text_tertiary'))
           }.width('100%')
-        }.width('100%').margin({ bottom: 24 })
+        }
         
         // 快捷选项
         Text('快捷选择').fontSize(13).fontColor($r('app.color.text_secondary')).width('100%').margin({ bottom: 12 })
         Flex({ wrap: FlexWrap.Wrap }) {
           ForEach([32, 64, 128, 256, 512], (size: number) => {
-            Button(`${size} GB`)
-              .type(ButtonType.Capsule)
-              .height(36)
-              .backgroundColor(this.diskSizeGB === size ? $r('app.color.accent') : $r('app.color.card_background'))
-              .fontColor(this.diskSizeGB === size ? Color.White : $r('app.color.text_primary'))
-              .margin({ right: 8, bottom: 8 })
-              .onClick(() => { this.diskSizeGB = size })
+            SelectableChip({
+              label: `${size} GB`,
+              isSelected: this.diskSizeGB === size,
+              onSelect: (): void => { this.diskSizeGB = size }
+            })
           })
         }.width('100%')
       } else {
-        SymbolGlyph($r('sys.symbol.externaldrive')).fontSize(64).fontColor([$r('app.color.text_tertiary')]).margin({ bottom: 16 })
+        SymbolGlyph($r('sys.symbol.externaldrive')).fontSize(64).fontColor([$r('app.color.text_tertiary')]).margin({ bottom: 16 }).accessibilityLevel('no')
         Text('不创建新硬盘').fontSize(16).fontColor($r('app.color.text_secondary'))
       }
 
@@ -630,7 +716,8 @@ export struct VMCreateWizard {
             }
           }.alignItems(HorizontalAlign.Start).layoutWeight(1)
           Button(this.importedDiskPath ? '更换' : '选择')
-            .type(ButtonType.Capsule).height(32)
+            .type(ButtonType.Capsule)
+            .attributeModifier(new MinTouchTargetModifier(STANDARD_TOUCH_TARGET, STANDARD_TOUCH_TARGET))
             .backgroundColor($r('app.color.card_background'))
             .fontColor($r('app.color.text_primary'))
             .onClick(() => this.selectDisk())
@@ -638,9 +725,17 @@ export struct VMCreateWizard {
       }.width('100%').margin({ top: 24 }).alignItems(HorizontalAlign.Start)
 
       // 不需要新硬盘选项
-      Row() {
-        Checkbox().select(this.noDisk).onChange((v: boolean) => { this.noDisk = v })
-        Text('我不需要新建硬盘').fontSize(14).fontColor($r('app.color.text_primary')).margin({ left: 8 })
+      Column() {
+        LabeledFormField({
+          label: $r('app.string.a11y_vm_no_disk_checkbox'),
+          inline: true,
+          bottomMargin: 0
+        }) {
+          Checkbox()
+            .select(this.noDisk)
+            .accessibilityText($r('app.string.a11y_vm_no_disk_checkbox'))
+            .onChange((v: boolean) => { this.noDisk = v })
+        }
       }.width('100%').margin({ top: 24 })
     }.width('100%').alignItems(HorizontalAlign.Center)
   }
@@ -650,19 +745,35 @@ export struct VMCreateWizard {
       Text('您的系统是什么？').fontSize(14).fontColor($r('app.color.text_secondary')).margin({ bottom: 20 })
       
       ForEach(this.osList.filter((os: OSOption) => os.arch === this.selectedArch), (os: OSOption) => {
-        Row() {
-          Image($r(`app.media.${os.icon}`))
-            .width(32).height(32).margin({ right: 12 })
-            .fillColor($r('app.color.text_primary'))  // 随主题切换颜色
-          Text(os.name).fontSize(16).fontColor($r('app.color.text_primary')).layoutWeight(1)
-          if (this.selectedOS === os.id) {
-            SymbolGlyph($r('sys.symbol.checkmark')).fontSize(16).fontColor([$r('app.color.accent')])
+        Column() {
+          AccessibleActionContainer({
+            label: os.name,
+            isSelected: this.selectedOS === os.id,
+            containerBgColor: this.selectedOS === os.id ? $r('app.color.selection_surface') : $r('app.color.card_background'),
+            containerBorderColor: this.selectedOS === os.id ? $r('app.color.selection_border') : $r('app.color.divider'),
+            containerBorderWidth: this.selectedOS === os.id ? 2 : 1,
+            containerRadius: 12,
+            containerPadding: 16,
+            onActivate: (): void => { this.selectedOS = os.id }
+          }) {
+            Row() {
+              Image($r(`app.media.${os.icon}`))
+                .width(32).height(32).margin({ right: 12 })
+                .fillColor($r('app.color.text_primary'))  // 随主题切换颜色
+                .accessibilityLevel('no')
+              Text(os.name)
+                .fontSize(16)
+                .fontWeight(this.selectedOS === os.id ? FontWeight.SemiBold : FontWeight.Normal)
+                .fontColor($r('app.color.text_primary'))
+                .layoutWeight(1)
+              if (this.selectedOS === os.id) {
+                SymbolGlyph($r('sys.symbol.checkmark')).fontSize(16).fontColor([$r('app.color.selection_border')]).accessibilityLevel('no')
+              }
+            }.width('100%')
           }
         }
-        .width('100%').padding(16)
-        .backgroundColor(this.selectedOS === os.id ? $r('app.color.sidebar_background') : $r('app.color.card_background'))
-        .borderRadius(12).margin({ bottom: 8 })
-        .onClick(() => { this.selectedOS = os.id })
+        .width('100%')
+        .margin({ bottom: 8 })
       })
     }.width('100%')
   }
@@ -706,25 +817,29 @@ export struct VMCreateWizard {
     Column() {
       Text('给虚拟机起个名字吧！').fontSize(14).fontColor($r('app.color.text_secondary')).margin({ bottom: 24 })
       
-      TextInput({ text: this.vmName, placeholder: `${this.selectedOS} VM` })
-        .height(48)
-        .fontSize(16)
-        .backgroundColor($r('app.color.card_background'))
-        .fontColor($r('app.color.text_primary'))
-        .borderRadius(12)
-        .onChange((val: string) => { this.vmName = val })
+      LabeledFormField({
+        label: $r('app.string.a11y_vm_name_input'),
+        bottomMargin: 8
+      }) {
+        TextInput({ text: this.vmName, placeholder: `${this.selectedOS} VM` })
+          .height(48)
+          .fontSize(16)
+          .backgroundColor($r('app.color.card_background'))
+          .fontColor($r('app.color.text_primary'))
+          .borderRadius(12)
+          .accessibilityText($r('app.string.a11y_vm_name_input'))
+          .onChange((val: string) => { this.vmName = val })
+      }
       
       // 建议名称
-      Text('建议名称').fontSize(13).fontColor($r('app.color.text_secondary')).width('100%').margin({ top: 24, bottom: 12 })
+      Text('建议名称').fontSize(13).fontColor($r('app.color.text_secondary')).width('100%').margin({ top: 16, bottom: 12 })
       Flex({ wrap: FlexWrap.Wrap }) {
         ForEach([`${this.selectedOS} VM`, `My ${this.selectedOS}`, `测试机`, `开发环境`], (name: string) => {
-          Button(name)
-            .type(ButtonType.Capsule)
-            .height(36)
-            .backgroundColor($r('app.color.card_background'))
-            .fontColor($r('app.color.text_primary'))
-            .margin({ right: 8, bottom: 8 })
-            .onClick(() => { this.vmName = name })
+          SelectableChip({
+            label: name,
+            isSelected: this.vmName === name,
+            onSelect: (): void => { this.vmName = name }
+          })
         })
       }.width('100%')
     }.width('100%')
@@ -812,6 +927,7 @@ export struct VMCreateWizard {
       'machine': '选择机器',
       'display': '选择显卡',
       'network': '选择网卡',
+      'audio': '选择声卡',
       'memory': '配置内存',
       'disk': '配置硬盘',
       'os': '选择系统',

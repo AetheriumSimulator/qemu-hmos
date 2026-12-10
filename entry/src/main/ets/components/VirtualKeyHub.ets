@@ -12,6 +12,8 @@
  */
 
 import { curves } from '@kit.ArkUI'
+import { AccessibleIconButton } from './AccessibleIconButton'
+import { STANDARD_TOUCH_TARGET, ExpandedHitAreaModifier } from '../common/TouchTarget'
 
 // X11 Keysym 定义（显式列出所有字段，避免使用索引签名）
 interface KeySymMap {
@@ -338,10 +340,13 @@ export struct VirtualKeyHub {
               .height(4)
               .backgroundColor('rgba(255, 255, 255, 0.3)')
               .borderRadius(2)
+              .accessibilityLevel('no')
           }
           .width('100%')
           .height(24)
           .justifyContent(FlexAlign.Center)
+          .attributeModifier(new ExpandedHitAreaModifier(120, 24, 120, STANDARD_TOUCH_TARGET))
+          .accessibilityText($r('app.string.a11y_virtual_keyboard_drag'))
           .onClick(() => {
             // 华为弹簧动画收起
             animateTo({
@@ -394,23 +399,29 @@ export struct VirtualKeyHub {
             Blank()
             
             // 收起按钮
-            Button({ type: ButtonType.Circle }) {
-              Text('✕')
-                .fontSize(14)
-                .fontColor('#888888')
-            }
-            .width(28)
-            .height(28)
-            .backgroundColor('rgba(255, 255, 255, 0.1)')
-            .margin({ right: 12 })
-            .onClick(() => {
-              animateTo({
-                duration: 300,
-                curve: this.springMotion,
-              }, () => {
-                this.isExpanded = false
+            Row() {
+              AccessibleIconButton({
+                label: $r('app.string.a11y_virtual_keyboard_close'),
+                iconText: '✕',
+                iconSize: 14,
+                iconColor: '#888888',
+                buttonBgColor: 'rgba(255, 255, 255, 0.1)',
+                visualSize: 28,
+                touchWidth: STANDARD_TOUCH_TARGET,
+                touchHeight: STANDARD_TOUCH_TARGET,
+                isCircle: true,
+                useResponseRegion: true,
+                onActivate: (): void => {
+                  animateTo({
+                    duration: 300,
+                    curve: this.springMotion,
+                  }, () => {
+                    this.isExpanded = false
+                  })
+                }
               })
-            })
+            }
+            .margin({ right: 12 })
           }
           .width('100%')
           .padding({ left: 8 })

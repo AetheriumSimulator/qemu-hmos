@@ -1,5 +1,7 @@
 import { router } from '@kit.ArkUI';
 import { DownloadManager, DownloadTask, DownloadStatus } from '../components/DownloadManager';
+import { LabeledFormField } from '../components/LabeledFormField';
+import { MinTouchTargetModifier, STANDARD_TOUCH_TARGET, MIN_TARGET_SPACING } from '../common/TouchTarget';
 
 @Entry
 @Component
@@ -116,6 +118,7 @@ struct DownloadPage {
             .height(64)
             .opacity(0.5)
             .margin({ bottom: 16 })
+            .accessibilityLevel('no')
           
           Text('暂无下载任务')
             .fontSize(16)
@@ -189,32 +192,33 @@ struct DownloadPage {
                 .margin({ bottom: 8 })
 
                 // 操作按钮
-                Row() {
+                Row({ space: MIN_TARGET_SPACING }) {
                   if (task.status === DownloadStatus.DOWNLOADING) {
                     Button('暂停')
                       .onClick(() => this.pauseTask(task.id))
                       .fontSize(12)
-                      .height(32)
-                      .margin({ right: 8 })
+                      .height(STANDARD_TOUCH_TARGET)
+                      .attributeModifier(new MinTouchTargetModifier())
                   } else if (task.status === DownloadStatus.PAUSED) {
                     Button('继续')
                       .onClick(() => this.resumeTask(task.id))
                       .fontSize(12)
-                      .height(32)
-                      .margin({ right: 8 })
+                      .height(STANDARD_TOUCH_TARGET)
+                      .attributeModifier(new MinTouchTargetModifier())
                   } else if (task.status === DownloadStatus.FAILED) {
                     Button('重试')
                       .onClick(() => this.resumeTask(task.id))
                       .fontSize(12)
-                      .height(32)
-                      .margin({ right: 8 })
+                      .height(STANDARD_TOUCH_TARGET)
+                      .attributeModifier(new MinTouchTargetModifier())
                   }
                   
                   if (task.status !== DownloadStatus.COMPLETED) {
                     Button('取消')
                       .onClick(() => this.cancelTask(task.id))
                       .fontSize(12)
-                      .height(32)
+                      .height(STANDARD_TOUCH_TARGET)
+                      .attributeModifier(new MinTouchTargetModifier())
                       .backgroundColor('#F44336')
                       .fontColor(Color.White)
                   }
@@ -248,23 +252,40 @@ struct DownloadPage {
             .fontWeight(FontWeight.Medium)
             .margin({ bottom: 20 })
 
-          TextInput({ placeholder: '请输入下载链接' })
-            .value(this.newDownloadUrl)
-            .onChange((value: string) => this.newDownloadUrl = value)
-            .margin({ bottom: 16 })
+          LabeledFormField({
+            label: $r('app.string.a11y_download_url_input'),
+            labelColor: '#1A1A1A',
+            bottomMargin: 16
+          }) {
+            TextInput({ placeholder: '请输入下载链接' })
+              .value(this.newDownloadUrl)
+              .height(STANDARD_TOUCH_TARGET)
+              .accessibilityText($r('app.string.a11y_download_url_input'))
+              .onChange((value: string) => this.newDownloadUrl = value)
+          }
 
-          TextInput({ placeholder: '文件名（可选）' })
-            .value(this.newDownloadFilename)
-            .onChange((value: string) => this.newDownloadFilename = value)
-            .margin({ bottom: 20 })
+          LabeledFormField({
+            label: $r('app.string.a11y_download_filename_input'),
+            labelColor: '#1A1A1A',
+            bottomMargin: 20
+          }) {
+            TextInput({ placeholder: '文件名（可选）' })
+              .value(this.newDownloadFilename)
+              .height(STANDARD_TOUCH_TARGET)
+              .accessibilityText($r('app.string.a11y_download_filename_input'))
+              .onChange((value: string) => this.newDownloadFilename = value)
+          }
 
-          Row() {
+          Row({ space: MIN_TARGET_SPACING }) {
             Button('取消')
+              .height(STANDARD_TOUCH_TARGET)
+              .attributeModifier(new MinTouchTargetModifier())
               .onClick(() => this.showAddDialog = false)
               .flexGrow(1)
-              .margin({ right: 8 })
 
             Button('确定')
+              .height(STANDARD_TOUCH_TARGET)
+              .attributeModifier(new MinTouchTargetModifier())
               .onClick(() => this.addDownload())
               .flexGrow(1)
               .backgroundColor('#4CAF50')

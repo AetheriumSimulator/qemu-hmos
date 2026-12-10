@@ -6,6 +6,8 @@ import common from '@ohos.app.ability.common'
 import hilog from '@ohos.hilog'
 import { QemuVMManager } from '../managers/QemuVMManager'
 import { MicrophoneManager } from '../managers/MicrophoneManager'
+import { AccessibleIconButton } from '../components/AccessibleIconButton'
+import { MinTouchTargetModifier, STANDARD_TOUCH_TARGET } from '../common/TouchTarget'
 import qemu from 'qemu_hmos'
 
 @Entry({ useSharedStorage: true })
@@ -160,6 +162,7 @@ struct ConsoleWindow {
             .width(8)
             .height(8)
             .fill(this.isConnected ? '#34C759' : '#FF3B30')
+            .accessibilityLevel('no')
           Text(this.isConnected ? 'TTY' : '断开')
             .fontSize(12)
             .fontColor('#AAAAAA')
@@ -167,49 +170,62 @@ struct ConsoleWindow {
         }
         
         // 清屏按钮
-        Button() {
-          Text('🗑️').fontSize(14)
-        }
-        .type(ButtonType.Circle)
-        .width(32)
-        .height(32)
-        .backgroundColor('rgba(255, 255, 255, 0.1)')
-        .margin({ left: 12 })
-        .onClick(() => {
-          this.consoleOutput = []
+        AccessibleIconButton({
+          label: $r('app.string.a11y_console_clear'),
+          iconText: '🗑️',
+          iconSize: 14,
+          iconColor: '#FFFFFF',
+          visualSize: 32,
+          touchWidth: STANDARD_TOUCH_TARGET,
+          touchHeight: STANDARD_TOUCH_TARGET,
+          isCircle: true,
+          useResponseRegion: true,
+          buttonBgColor: 'rgba(255, 255, 255, 0.1)',
+          onActivate: () => {
+            this.consoleOutput = []
+          }
         })
+          .margin({ left: 12 })
         
         // 关闭按钮
-        Button() {
-          Text('✕').fontSize(16).fontColor('#888888')
-        }
-        .type(ButtonType.Circle)
-        .width(32)
-        .height(32)
-        .backgroundColor('rgba(255, 255, 255, 0.1)')
-        .margin({ left: 8 })
-        .onClick(() => {
-          this.closeWindow()
+        AccessibleIconButton({
+          label: $r('app.string.a11y_console_close'),
+          iconText: '✕',
+          iconSize: 16,
+          iconColor: '#888888',
+          visualSize: 32,
+          touchWidth: STANDARD_TOUCH_TARGET,
+          touchHeight: STANDARD_TOUCH_TARGET,
+          isCircle: true,
+          useResponseRegion: true,
+          buttonBgColor: 'rgba(255, 255, 255, 0.1)',
+          onActivate: () => {
+            this.closeWindow()
+          }
         })
+          .margin({ left: 8 })
       }
       .width('100%')
-      .height(48)
+      .height(52)
       .padding({ left: 16, right: 16 })
       .backgroundColor('rgba(30, 30, 30, 0.95)')
 
       Row({ space: 8 }) {
         Text(this.microphoneFeedback()).fontSize(12).fontColor('#CCCCCC').layoutWeight(1)
         if (this.canCancelMicrophone()) {
-          Button(this.microphoneCancelLabel()).fontSize(12).height(32)
+          Button(this.microphoneCancelLabel()).fontSize(12).height(STANDARD_TOUCH_TARGET)
+            .attributeModifier(new MinTouchTargetModifier())
             .onClick((): void => { MicrophoneManager.getInstance().disable() })
         }
         if (!this.matchesMicrophone() || !this.canCancelMicrophone()) {
-          Button('启用麦克风').fontSize(12).height(32)
+          Button('启用麦克风').fontSize(12).height(STANDARD_TOUCH_TARGET)
+            .attributeModifier(new MinTouchTargetModifier())
             .enabled(this.microphoneSessionValid && !this.microphoneBusy)
             .onClick((): void => { this.enableMicrophone() })
         }
         if (this.matchesMicrophone() && this.microphoneStatus === 'denied' && !this.microphoneBusy) {
-          Button('重新授权').fontSize(12).height(32)
+          Button('重新授权').fontSize(12).height(STANDARD_TOUCH_TARGET)
+            .attributeModifier(new MinTouchTargetModifier())
             .enabled(this.microphoneSessionValid)
             .onClick((): void => { this.enableMicrophone(true) })
         }
@@ -243,10 +259,11 @@ struct ConsoleWindow {
           .fontFamily('monospace')
           .fontColor('#00FF00')
           .margin({ right: 8 })
+          .accessibilityLevel('no')
         
         TextInput({ text: this.inputText, placeholder: '输入命令...' })
           .layoutWeight(1)
-          .height(40)
+          .height(STANDARD_TOUCH_TARGET)
           .fontSize(14)
           .fontFamily('monospace')
           .fontColor('#00FF00')
@@ -254,6 +271,7 @@ struct ConsoleWindow {
           .backgroundColor('rgba(0, 255, 0, 0.05)')
           .borderRadius(8)
           .caretColor('#00FF00')
+          .accessibilityText($r('app.string.a11y_console_command_input'))
           .onChange((val: string) => {
             this.inputText = val
           })
@@ -263,10 +281,11 @@ struct ConsoleWindow {
         
         Button('发送')
           .type(ButtonType.Capsule)
-          .height(36)
+          .height(STANDARD_TOUCH_TARGET)
           .fontSize(13)
           .backgroundColor('#007AFF')
           .margin({ left: 12 })
+          .attributeModifier(new MinTouchTargetModifier())
           .onClick(() => {
             this.sendCommand()
           })

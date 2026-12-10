@@ -4,6 +4,8 @@
  * 使用 HarmonyOS Symbol 图标
  */
 
+import { SelectableCardRow } from './SelectableCardRow'
+
 interface WelcomeCallbacks {
   onCreateWindows: () => void
   onCreateLinux: () => void
@@ -139,75 +141,90 @@ export struct WelcomeView {
         }
         .margin({ bottom: 20 })
 
-        Row() {
+        Row({ space: 20 }) {
           // Windows 选项
           Column() {
-            Stack() {
-              Column()
-                .width(80)
-                .height(80)
-                .backgroundColor(this.selectedOS === 'windows' ? '#DBEAFE' : '#F9FAFB')
-                .borderRadius(20)
-                .border({
-                  width: 2,
-                  color: this.selectedOS === 'windows' ? '#3B82F6' : '#E5E7EB'
-                })
+            SelectableCardRow({
+              label: '快速创建 Windows ARM64 虚拟机',
+              isSelected: this.selectedOS === 'windows',
+              variant: 'tile',
+              cardRadius: 20,
+              cardPadding: { left: 16, right: 16, top: 14, bottom: 14 },
+              minHeight: 120,
+              onActivate: (): void => {
+                this.selectedOS = 'windows'
+                this.callbacks.onCreateWindows()
+              }
+            }) {
+              Stack() {
+                Column()
+                  .width(64)
+                  .height(64)
+                  .backgroundColor(this.selectedOS === 'windows' ? $r('app.color.selection_surface') : $r('app.color.sidebar_background'))
+                  .borderRadius(16)
+                
+                SymbolGlyph($r('sys.symbol.display'))
+                  .fontSize(32)
+                  .fontColor(['#0078D4'])
+                  .accessibilityLevel('no')
+              }
+              .accessibilityLevel('no')
               
-              SymbolGlyph($r('sys.symbol.display'))
-                .fontSize(32)
-                .fontColor(['#0078D4'])
+              Text('Windows')
+                .fontSize(13)
+                .fontColor($r('app.color.text_primary'))
+                .fontWeight(this.selectedOS === 'windows' ? FontWeight.Bold : FontWeight.Medium)
+                .margin({ top: 10 })
+              
+              Text('ARM64')
+                .fontSize(11)
+                .fontColor($r('app.color.text_secondary'))
+                .margin({ top: 2 })
             }
-            
-            Text('Windows')
-              .fontSize(13)
-              .fontColor('#374151')
-              .fontWeight(FontWeight.Medium)
-              .margin({ top: 10 })
-            
-            Text('ARM64')
-              .fontSize(11)
-              .fontColor('#9CA3AF')
-              .margin({ top: 2 })
           }
-          .onClick(() => {
-            this.selectedOS = 'windows'
-            this.callbacks.onCreateWindows()
-          })
-          .margin({ right: 24 })
+          .width(120)
 
           // Linux 选项
           Column() {
-            Stack() {
-              Column()
-                .width(80)
-                .height(80)
-                .backgroundColor(this.selectedOS === 'linux' ? '#FEF3C7' : '#F9FAFB')
-                .borderRadius(20)
-                .border({
-                  width: 2,
-                  color: this.selectedOS === 'linux' ? '#F59E0B' : '#E5E7EB'
-                })
+            SelectableCardRow({
+              label: '快速创建 Linux ARM64 虚拟机',
+              isSelected: this.selectedOS === 'linux',
+              variant: 'tile',
+              cardRadius: 20,
+              cardPadding: { left: 16, right: 16, top: 14, bottom: 14 },
+              minHeight: 120,
+              onActivate: (): void => {
+                this.selectedOS = 'linux'
+                this.callbacks.onCreateLinux()
+              }
+            }) {
+              Stack() {
+                Column()
+                  .width(64)
+                  .height(64)
+                  .backgroundColor(this.selectedOS === 'linux' ? $r('app.color.selection_surface') : $r('app.color.sidebar_background'))
+                  .borderRadius(16)
+                
+                SymbolGlyph($r('sys.symbol.gearshape'))
+                  .fontSize(32)
+                  .fontColor(['#D97706'])
+                  .accessibilityLevel('no')
+              }
+              .accessibilityLevel('no')
               
-              SymbolGlyph($r('sys.symbol.gearshape'))
-                .fontSize(32)
-                .fontColor(['#D97706'])
+              Text('Linux')
+                .fontSize(13)
+                .fontColor($r('app.color.text_primary'))
+                .fontWeight(this.selectedOS === 'linux' ? FontWeight.Bold : FontWeight.Medium)
+                .margin({ top: 10 })
+              
+              Text('ARM64')
+                .fontSize(11)
+                .fontColor($r('app.color.text_secondary'))
+                .margin({ top: 2 })
             }
-            
-            Text('Linux')
-              .fontSize(13)
-              .fontColor('#374151')
-              .fontWeight(FontWeight.Medium)
-              .margin({ top: 10 })
-            
-            Text('ARM64')
-              .fontSize(11)
-              .fontColor('#9CA3AF')
-              .margin({ top: 2 })
           }
-          .onClick(() => {
-            this.selectedOS = 'linux'
-            this.callbacks.onCreateLinux()
-          })
+          .width(120)
         }
         .justifyContent(FlexAlign.Center)
       }

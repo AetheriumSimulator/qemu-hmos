@@ -6,6 +6,7 @@
  */
 import window from '@ohos.window'
 import hilog from '@ohos.hilog'
+import { AccessibleActionContainer, AccessibleIconButton } from './AccessibleControls'
 
 @Component
 export struct CustomTitleBar {
@@ -64,6 +65,7 @@ export struct CustomTitleBar {
           .width(22)
           .height(22)
           .margin({ left: 16, right: 10 })
+          .accessibilityLevel('no')
         Text(this.windowTitle)
           .fontSize(14)
           .fontColor($r('app.color.text_primary'))
@@ -76,37 +78,48 @@ export struct CustomTitleBar {
       Blank()
       
       if (this.showSearch) {
-        Row() {
-          SymbolGlyph($r('sys.symbol.magnifyingglass'))
-            .fontSize(15)
-            .fontColor([$r('app.color.text_tertiary')])
-            .margin({ right: 10 })
-          Text('搜索虚拟机或输入 / 执行命令...')
-            .fontSize(13)
-            .fontColor($r('app.color.text_tertiary'))
-            .layoutWeight(1)
-            .maxLines(1)
-          
-          // 快捷键提示
-          Row() {
-            Text('Ctrl+Alt+C')
-              .fontSize(11)
-              .fontColor($r('app.color.text_tertiary'))
+        Column() {
+          AccessibleActionContainer({
+            label: $r('app.string.a11y_open_command_palette'),
+            controlId: 'titlebar_search_trigger',
+            containerBgColor: $r('app.color.sidebar_background'),
+            containerRadius: 8,
+            containerPadding: { left: 14, right: 14 },
+            minHeight: 44,
+            onActivate: (): void => {
+              if (this.onSearchClick) this.onSearchClick()
+            }
+          }) {
+            Row() {
+              SymbolGlyph($r('sys.symbol.magnifyingglass'))
+                .fontSize(15)
+                .fontColor([$r('app.color.text_tertiary')])
+                .margin({ right: 10 })
+                .accessibilityLevel('no')
+              Text('搜索虚拟机或输入 / 执行命令...')
+                .fontSize(13)
+                .fontColor($r('app.color.text_tertiary'))
+                .layoutWeight(1)
+                .maxLines(1)
+              
+              // 快捷键提示
+              Row() {
+                Text('Ctrl+Alt+C')
+                  .fontSize(11)
+                  .fontColor($r('app.color.text_tertiary'))
+              }
+              .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+              .backgroundColor($r('app.color.page_background'))
+              .borderRadius(4)
+              .accessibilityLevel('no')
+            }
+            .width('100%')
+            .height(34)
+            .alignItems(VerticalAlign.Center)
           }
-          .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-          .backgroundColor($r('app.color.page_background'))
-          .borderRadius(4)
         }
         .width('100%')
         .constraintSize({ maxWidth: 600 }) // 搜索框最大宽度
-        .height(34)
-        .padding({ left: 14, right: 14 })
-        .backgroundColor($r('app.color.sidebar_background'))
-        .borderRadius(8)
-        .onClick((): void => {
-          if (this.onSearchClick) this.onSearchClick()
-        })
-        .hoverEffect(HoverEffect.Highlight)
       }
       
       Blank()
@@ -115,43 +128,53 @@ export struct CustomTitleBar {
       if (this.showWindowControls) {
         Row() {
           // 最大化/还原
-          Row() {
-            SymbolGlyph(this.isMaximized ? $r('sys.symbol.rectangle_on_rectangle') : $r('sys.symbol.square'))
-              .fontSize(13)
-              .fontColor([this.isHoveringMax ? $r('app.color.text_primary') : $r('app.color.text_secondary')])
-          }
-          .width(50)
-          .height('100%')
-          .justifyContent(FlexAlign.Center)
-          .backgroundColor(this.isHoveringMax ? $r('app.color.sidebar_background') : Color.Transparent)
-          .onClick((): void => { this.toggleMaximize() })
-          .onHover((isHover: boolean): void => { this.isHoveringMax = isHover })
+          AccessibleIconButton({
+            label: this.isMaximized
+              ? $r('app.string.a11y_window_restore')
+              : $r('app.string.a11y_window_maximize'),
+            symbol: this.isMaximized
+              ? $r('sys.symbol.rectangle_on_rectangle')
+              : $r('sys.symbol.square'),
+            iconSize: 13,
+            iconColor: this.isHoveringMax ? $r('app.color.text_primary') : $r('app.color.text_secondary'),
+            buttonBgColor: this.isHoveringMax ? $r('app.color.sidebar_background') : Color.Transparent,
+            visualSize: 44,
+            touchWidth: 50,
+            touchHeight: 50,
+            buttonRadius: 0,
+            onActivate: (): void => { this.toggleMaximize() },
+            onHoverChange: (isHover: boolean): void => { this.isHoveringMax = isHover }
+          })
           
           // 最小化
-          Row() {
-            SymbolGlyph($r('sys.symbol.minus'))
-              .fontSize(15)
-              .fontColor([this.isHoveringMin ? $r('app.color.text_primary') : $r('app.color.text_secondary')])
-          }
-          .width(50)
-          .height('100%')
-          .justifyContent(FlexAlign.Center)
-          .backgroundColor(this.isHoveringMin ? $r('app.color.sidebar_background') : Color.Transparent)
-          .onClick((): void => { this.minimizeWindow() })
-          .onHover((isHover: boolean): void => { this.isHoveringMin = isHover })
+          AccessibleIconButton({
+            label: $r('app.string.a11y_window_minimize'),
+            symbol: $r('sys.symbol.minus'),
+            iconSize: 15,
+            iconColor: this.isHoveringMin ? $r('app.color.text_primary') : $r('app.color.text_secondary'),
+            buttonBgColor: this.isHoveringMin ? $r('app.color.sidebar_background') : Color.Transparent,
+            visualSize: 44,
+            touchWidth: 50,
+            touchHeight: 50,
+            buttonRadius: 0,
+            onActivate: (): void => { this.minimizeWindow() },
+            onHoverChange: (isHover: boolean): void => { this.isHoveringMin = isHover }
+          })
           
           // 退出（关闭）
-          Row() {
-            SymbolGlyph($r('sys.symbol.xmark'))
-              .fontSize(15)
-              .fontColor([this.isHoveringClose ? Color.White : $r('app.color.text_secondary')])
-          }
-          .width(50)
-          .height('100%')
-          .justifyContent(FlexAlign.Center)
-          .backgroundColor(this.isHoveringClose ? '#E81123' : Color.Transparent)
-          .onClick((): void => { this.closeWindow() })
-          .onHover((isHover: boolean): void => { this.isHoveringClose = isHover })
+          AccessibleIconButton({
+            label: $r('app.string.a11y_window_close'),
+            symbol: $r('sys.symbol.xmark'),
+            iconSize: 15,
+            iconColor: this.isHoveringClose ? Color.White : $r('app.color.text_secondary'),
+            buttonBgColor: this.isHoveringClose ? '#E81123' : Color.Transparent,
+            visualSize: 44,
+            touchWidth: 50,
+            touchHeight: 50,
+            buttonRadius: 0,
+            onActivate: (): void => { this.closeWindow() },
+            onHoverChange: (isHover: boolean): void => { this.isHoveringClose = isHover }
+          })
         }
         .height('100%')
       }

@@ -1,4 +1,6 @@
 import type { VMCreateConfig } from '../types/legacy_vmcreate';
+import { LabeledFormField } from './LabeledFormField';
+import { STANDARD_TOUCH_TARGET, MinTouchTargetModifier } from '../common/TouchTarget';
 
 @Component
 export struct VMCreateDialog {
@@ -19,70 +21,100 @@ export struct VMCreateDialog {
         .fontWeight(FontWeight.Bold)
         .margin({ bottom: 20 })
       
-      TextInput({ placeholder: '虚拟机名称' })
-        .onChange((value: string) => { this.name = value; })
-        .margin({ bottom: 16 })
+      LabeledFormField({
+        label: $r('app.string.a11y_vm_name_input'),
+        bottomMargin: 16
+      }) {
+        TextInput({ text: this.name, placeholder: '请输入虚拟机名称' })
+          .height(STANDARD_TOUCH_TARGET)
+          .accessibilityText($r('app.string.a11y_vm_name_input'))
+          .onChange((value: string) => { this.name = value; })
+      }
       
-      Row() {
-        Text('操作系统:').fontSize(16).width(80)
+      LabeledFormField({
+        label: $r('app.string.a11y_vm_os_select'),
+        inline: true,
+        labelWidth: 80,
+        bottomMargin: 16
+      }) {
         Select([
           { value: 'windows' },
           { value: 'linux' }
         ])
+          .selected(this.osType === 'windows' ? 0 : 1)
+          .value(this.osType)
+          .accessibilityText($r('app.string.a11y_vm_os_select'))
           .onSelect((index: number) => { 
             this.osType = index === 0 ? 'windows' : 'linux'; 
           })
-      }.width('100%').margin({ bottom: 16 })
+      }
       
-      TextInput({ placeholder: 'ISO镜像路径（可选）' })
-        .onChange((value: string) => { this.isoPath = value; })
-        .margin({ bottom: 16 })
+      LabeledFormField({
+        label: $r('app.string.a11y_vm_iso_input'),
+        bottomMargin: 16
+      }) {
+        TextInput({ text: this.isoPath, placeholder: '请输入 ISO 镜像路径' })
+          .height(STANDARD_TOUCH_TARGET)
+          .accessibilityText($r('app.string.a11y_vm_iso_input'))
+          .onChange((value: string) => { this.isoPath = value; })
+      }
+      
+      LabeledFormField({
+        label: $r('app.string.a11y_vm_disk_slider'),
+        valueText: `${this.diskSize}GB`,
+        bottomMargin: 16
+      }) {
+        Slider({
+          value: this.diskSize,
+          min: 10,
+          max: 500,
+          step: 10
+        })
+          .accessibilityText($r('app.string.a11y_vm_disk_slider'))
+          .accessibilityDescription(`${this.diskSize}GB`)
+          .onChange((value: number) => { this.diskSize = value; })
+      }
+      
+      LabeledFormField({
+        label: $r('app.string.a11y_vm_memory_slider'),
+        valueText: `${this.memory}MB`,
+        bottomMargin: 16
+      }) {
+        Slider({
+          value: this.memory,
+          min: 1024,
+          max: 32768,
+          step: 1024
+        })
+          .accessibilityText($r('app.string.a11y_vm_memory_slider'))
+          .accessibilityDescription(`${this.memory}MB`)
+          .onChange((value: number) => { this.memory = value; })
+      }
+      
+      LabeledFormField({
+        label: $r('app.string.a11y_vm_cpu_slider'),
+        valueText: `${this.cpuCount}`,
+        bottomMargin: 16
+      }) {
+        Slider({
+          value: this.cpuCount,
+          min: 1,
+          max: 16,
+          step: 1
+        })
+          .accessibilityText($r('app.string.a11y_vm_cpu_slider'))
+          .accessibilityDescription(`${this.cpuCount} 核`)
+          .onChange((value: number) => { this.cpuCount = value; })
+      }
       
       Row() {
-        Text('磁盘大小:').fontSize(16).width(80)
-        Text(`${this.diskSize}GB`).fontSize(14).width(60)
-      }.width('100%').margin({ bottom: 16 })
-      
-      Slider({
-        value: this.diskSize,
-        min: 10,
-        max: 500,
-        step: 10
-      })
-        .onChange((value: number) => { this.diskSize = value; })
-        .margin({ bottom: 16 })
-      
-      Row() {
-        Text('内存:').fontSize(16).width(80)
-        Text(`${this.memory}MB`).fontSize(14).width(80)
-      }.width('100%').margin({ bottom: 16 })
-      
-      Slider({
-        value: this.memory,
-        min: 1024,
-        max: 32768,
-        step: 1024
-      })
-        .onChange((value: number) => { this.memory = value; })
-        .margin({ bottom: 16 })
-      
-      Row() {
-        Text('CPU核心:').fontSize(16).width(80)
-        Text(`${this.cpuCount}`).fontSize(14).width(40)
-      }.width('100%').margin({ bottom: 16 })
-      
-      Slider({
-        value: this.cpuCount,
-        min: 1,
-        max: 16,
-        step: 1
-      })
-        .onChange((value: number) => { this.cpuCount = value; })
-        .margin({ bottom: 16 })
-      
-      Row() {
-        Button('取消').onClick(() => { this.onCancel(); }).layoutWeight(1).margin({ right: 8 })
+        Button('取消')
+          .attributeModifier(new MinTouchTargetModifier(STANDARD_TOUCH_TARGET, STANDARD_TOUCH_TARGET))
+          .onClick(() => { this.onCancel(); })
+          .layoutWeight(1)
+          .margin({ right: 8 })
         Button('创建')
+          .attributeModifier(new MinTouchTargetModifier(STANDARD_TOUCH_TARGET, STANDARD_TOUCH_TARGET))
           .onClick(() => {
             if (this.name.trim()) {
               const config: VMCreateConfig = {
@@ -95,7 +127,9 @@ export struct VMCreateDialog {
               };
               this.onConfirm(config);
             }
-          }).layoutWeight(1).margin({ left: 8 })
+          })
+          .layoutWeight(1)
+          .margin({ left: 8 })
       }.width('100%')
     }
     .width('90%').padding(24).backgroundColor(Color.White).borderRadius(16)

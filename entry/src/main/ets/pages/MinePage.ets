@@ -2,6 +2,7 @@ import router from '@ohos.router'
 import ThemeManager, { AppTheme } from '../common/ThemeManager'
 import qemu from 'qemu_hmos'
 import { Windows11CompatibilityTester } from '../utils/Windows11CompatibilityTester'
+import { AccessibleActionContainer } from '../components/AccessibleControls'
 
 interface Capability {
   name: string
@@ -81,25 +82,33 @@ export struct MinePage {
         // 设置分组
         ListItemGroup({ header: '设置' }) {
           ListItem() {
-            Row() {
-              Text('通用设置')
-                .fontSize(16)
-                .fontColor(this.currentTheme.primaryTextColor)
-                .layoutWeight(1)
-              
-              Image($r('app.media.ic_arrow_right'))
-                .width(16)
-                .height(16)
-                .fillColor(this.currentTheme.tertiaryTextColor)
+            AccessibleActionContainer({
+              label: '通用设置',
+              useContainerFallback: true,
+              containerBgColor: this.currentTheme.surfaceColor,
+              containerRadius: 0,
+              containerPadding: { left: 16, right: 16, top: 16, bottom: 16 },
+              onActivate: () => {
+                router.pushUrl({ url: 'pages/Settings' })
+                  .catch((error: Error) => console.error('跳转设置页面失败:', error))
+              }
+            }) {
+              Row() {
+                Text('通用设置')
+                  .fontSize(16)
+                  .fontColor(this.currentTheme.primaryTextColor)
+                  .layoutWeight(1)
+                
+                Image($r('app.media.ic_arrow_right'))
+                  .width(16)
+                  .height(16)
+                  .fillColor(this.currentTheme.tertiaryTextColor)
+                  .accessibilityLevel('no')
+              }
+              .width('100%')
             }
-            .width('100%')
-            .padding({ left: 16, right: 16, top: 16, bottom: 16 })
           }
           .backgroundColor(this.currentTheme.surfaceColor)
-          .onClick(() => {
-            router.pushUrl({ url: 'pages/Settings' })
-              .catch((error: Error) => console.error('跳转设置页面失败:', error))
-          })
         }
         .margin({ top: 0 })
 
@@ -134,56 +143,72 @@ export struct MinePage {
           }, (cap: Capability) => cap.name)
 
           ListItem() {
-            Row() {
-              Text('运行性能测试')
-                .fontSize(16)
-                .fontColor(this.currentTheme.primaryTextColor)
-                .layoutWeight(1)
+            AccessibleActionContainer({
+              label: '运行性能测试',
+              useContainerFallback: true,
+              containerBgColor: this.currentTheme.surfaceColor,
+              containerRadius: 0,
+              containerPadding: { left: 16, right: 16, top: 16, bottom: 16 },
+              onActivate: () => {
+                AlertDialog.show({
+                  title: '设备检测',
+                  message: '设备性能检测功能开发中，敬请期待。',
+                  primaryButton: { value: '确定', action: () => {} }
+                })
+              }
+            }) {
+              Row() {
+                Text('运行性能测试')
+                  .fontSize(16)
+                  .fontColor(this.currentTheme.primaryTextColor)
+                  .layoutWeight(1)
 
-              Image($r('app.media.ic_arrow_right'))
-                .width(16)
-                .height(16)
-                .fillColor(this.currentTheme.tertiaryTextColor)
+                Image($r('app.media.ic_arrow_right'))
+                  .width(16)
+                  .height(16)
+                  .fillColor(this.currentTheme.tertiaryTextColor)
+                  .accessibilityLevel('no')
+              }
+              .width('100%')
             }
-            .width('100%')
-            .padding({ left: 16, right: 16, top: 16, bottom: 16 })
           }
           .backgroundColor(this.currentTheme.surfaceColor)
-          .onClick(() => {
-            AlertDialog.show({
-              title: '设备检测',
-              message: '设备性能检测功能开发中，敬请期待。',
-              primaryButton: { value: '确定', action: () => {} }
-            })
-          })
         }
         .margin({ top: 16 })
 
         // 关于分组
         ListItemGroup({ header: '关于' }) {
           ListItem() {
-            Row() {
-              Text('关于应用')
-                .fontSize(16)
-                .fontColor(this.currentTheme.primaryTextColor)
-                .layoutWeight(1)
-              
-              Image($r('app.media.ic_arrow_right'))
-                .width(16)
-                .height(16)
-                .fillColor(this.currentTheme.tertiaryTextColor)
+            AccessibleActionContainer({
+              label: '关于应用',
+              useContainerFallback: true,
+              containerBgColor: this.currentTheme.surfaceColor,
+              containerRadius: 0,
+              containerPadding: { left: 16, right: 16, top: 16, bottom: 16 },
+              onActivate: () => {
+                AlertDialog.show({
+                  title: '关于应用',
+                  message: 'QEMU HarmonyOS\n版本: v1.0.0\n\n一个基于QEMU的虚拟机管理应用，支持创建和管理多种操作系统的虚拟机。',
+                  primaryButton: { value: '确定', action: () => {} }
+                })
+              }
+            }) {
+              Row() {
+                Text('关于应用')
+                  .fontSize(16)
+                  .fontColor(this.currentTheme.primaryTextColor)
+                  .layoutWeight(1)
+                
+                Image($r('app.media.ic_arrow_right'))
+                  .width(16)
+                  .height(16)
+                  .fillColor(this.currentTheme.tertiaryTextColor)
+                  .accessibilityLevel('no')
+              }
+              .width('100%')
             }
-            .width('100%')
-            .padding({ left: 16, right: 16, top: 16, bottom: 16 })
           }
           .backgroundColor(this.currentTheme.surfaceColor)
-          .onClick(() => {
-            AlertDialog.show({
-              title: '关于应用',
-              message: 'QEMU HarmonyOS\n版本: v1.0.0\n\n一个基于QEMU的虚拟机管理应用，支持创建和管理多种操作系统的虚拟机。',
-              primaryButton: { value: '确定', action: () => {} }
-            })
-          })
         }
         .margin({ top: 16 })
       }

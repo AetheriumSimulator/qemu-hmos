@@ -3,6 +3,9 @@
  * 遵循 HarmonyOS Design 规范
  */
 
+import { AccessibleIconButton } from './AccessibleIconButton'
+import { STANDARD_TOUCH_TARGET, MIN_TARGET_SPACING, MinTouchTargetModifier } from '../common/TouchTarget'
+
 // VM 状态类型 (与 VmStore.VMStatus 保持同步)
 type VMStatusType = 'running' | 'stopped' | 'starting' | 'stopping' | 'failed' | 'unknown' | 'creating' | 'preparing' | 'paused' | 'error'
 
@@ -135,13 +138,15 @@ export struct VMCard {
               .height(48)
               .fill(this.vm.status === 'running' ? this.getOsIconBgColor() : '#F3F4F6')
             
-            // 使用 SymbolGlyph 组件显示系统图标
+            // 使用 SymbolGlyph 组件显示系统图标（装饰图标）
             SymbolGlyph(this.getOsSymbol())
               .fontSize(24)
               .fontColor([this.vm.status === 'running' ? this.getOsIconColor() : '#9CA3AF'])
+              .accessibilityLevel('no')
           }
           .width(48)
           .height(48)
+          .accessibilityLevel('no')
 
           Column() {
             Text(this.vm.name)
@@ -174,12 +179,13 @@ export struct VMCard {
 
         // 状态标签
         Row() {
-          // 状态指示点
+          // 状态指示点（装饰点）
           Circle()
             .width(8)
             .height(8)
             .fill(this.getStatusColor())
             .margin({ right: 6 })
+            .accessibilityLevel('no')
           
           Text(this.getStatusText())
             .fontSize(12)
@@ -253,11 +259,12 @@ export struct VMCard {
       .borderRadius(12)
 
       // 操作按钮
-      Row() {
+      Row({ space: MIN_TARGET_SPACING }) {
         // 主操作按钮 - 启动/停止
         Button(this.vm.status === 'running' ? '停止' : '启动')
           .type(ButtonType.Capsule)
-          .height(40)
+          .height(STANDARD_TOUCH_TARGET)
+          .attributeModifier(new MinTouchTargetModifier(STANDARD_TOUCH_TARGET, STANDARD_TOUCH_TARGET))
           .layoutWeight(1)
           .backgroundColor(this.vm.status === 'running' ? '#FEF3C7' : '#DCFCE7')
           .fontColor(this.vm.status === 'running' ? '#D97706' : '#15803D')
@@ -275,40 +282,41 @@ export struct VMCard {
         // 连接按钮 (仅运行时可用)
         Button('连接')
           .type(ButtonType.Capsule)
-          .height(40)
+          .height(STANDARD_TOUCH_TARGET)
+          .attributeModifier(new MinTouchTargetModifier(STANDARD_TOUCH_TARGET, STANDARD_TOUCH_TARGET))
           .layoutWeight(1)
           .backgroundColor(this.vm.status === 'running' ? '#DBEAFE' : '#F3F4F6')
           .fontColor(this.vm.status === 'running' ? '#1D4ED8' : '#9CA3AF')
           .fontSize(14)
           .fontWeight(FontWeight.Medium)
-          .margin({ left: 8 })
           .enabled(this.vm.status === 'running')
 
         // 更多操作
-        Button() {
-          Text('•••')
-            .fontSize(16)
-            .fontColor('#6B7280')
-        }
-        .type(ButtonType.Circle)
-        .width(40)
-        .height(40)
-        .backgroundColor('#F3F4F6')
-        .margin({ left: 8 })
-        .bindMenu([
-          {
-            value: '快照管理',
-            action: () => this.callbacks.onSnapshot()
-          },
-          {
-            value: '设置',
-            action: () => this.callbacks.onSettings()
-          },
-          {
-            value: '删除',
-            action: () => this.callbacks.onDelete()
-          }
-        ])
+        AccessibleIconButton({
+          label: $r('app.string.a11y_vm_more_actions'),
+          iconText: '•••',
+          iconSize: 16,
+          iconColor: '#6B7280',
+          buttonBgColor: '#F3F4F6',
+          visualSize: 40,
+          touchWidth: STANDARD_TOUCH_TARGET,
+          touchHeight: STANDARD_TOUCH_TARGET,
+          isCircle: true,
+          menuItems: [
+            {
+              value: '快照管理',
+              action: (): void => this.callbacks.onSnapshot()
+            },
+            {
+              value: '设置',
+              action: (): void => this.callbacks.onSettings()
+            },
+            {
+              value: '删除',
+              action: (): void => this.callbacks.onDelete()
+            }
+          ]
+        })
       }
       .width('100%')
       .margin({ top: 16 })

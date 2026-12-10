@@ -3,6 +3,9 @@ let qemu: any = null;
 import fs from '@ohos.file.fs'
 import router from '@ohos.router'
 import { VMCreateDialog } from '../components/VMCreateDialog';
+import { AccessibleActionContainer } from '../components/AccessibleControls';
+import { AccessibleNavTabBar, NavTabItem } from '../components/AccessibleNavTabBar';
+import { MinTouchTargetModifier, STANDARD_TOUCH_TARGET } from '../common/TouchTarget';
 // 动态导入CustomDialogController
 let CustomDialogController: any = null;
 
@@ -39,6 +42,13 @@ struct VMsPage {
   @State loading: boolean = false;
   @State error: string = '';
   @State searchText: string = '';
+  @State currentNavIndex: number = 0;
+
+  private readonly navItems: NavTabItem[] = [
+    { id: 'vms', label: '虚拟机', iconText: '👤' },
+    { id: 'apps', label: 'Apps', iconText: '⚙' },
+    { id: 'mine', label: '我的', iconText: '👥' }
+  ];
   
   private createDialogController: CustomDialogController = new CustomDialogController({
     builder: VMCreateDialog({
@@ -337,48 +347,22 @@ struct VMsPage {
   build() {
     Row() {
       // 左侧导航
-      Column() {
-        Row() {
-          Text('≡')
-            .fontSize(24)
-            .fontWeight(FontWeight.Bold)
-            .padding(12)
+      AccessibleNavTabBar({
+        items: this.navItems,
+        currentIndex: this.currentNavIndex,
+        orientation: 'vertical',
+        barWidth: 92,
+        topPadding: 16,
+        barBgColor: '#F7F9FA',
+        onSelect: (index: number) => {
+          this.currentNavIndex = index;
+          if (index === 1) {
+            router.pushUrl({ url: 'pages/OfficeApps' }).catch(() => {});
+          } else if (index === 2) {
+            router.pushUrl({ url: 'pages/MinePage' }).catch(() => {});
+          }
         }
-        .margin({ bottom: 12 })
-        Column() {
-          Text('👤')
-            .fontSize(20)
-            .padding({ top: 8, bottom: 4 })
-          Text('虚拟机')
-            .fontSize(14)
-            .fontColor('#1A73E8')
-            .padding({ bottom: 12 })
-          Text('⚙')
-            .fontSize(18)
-            .padding({ top: 8, bottom: 4 })
-          Text('Apps')
-            .fontSize(14)
-            .fontColor('#888888')
-            .padding({ bottom: 12 })
-          Text('👥')
-            .fontSize(18)
-            .padding({ top: 8, bottom: 4 })
-          Text('我的')
-            .fontSize(14)
-            .fontColor('#888888')
-        }
-        .alignItems(HorizontalAlign.Center)
-        .layoutWeight(1)
-        Text('添加..')
-          .fontSize(14)
-          .fontColor('#1A73E8')
-          .padding({ bottom: 20 })
-      }
-      .width(92)
-      .height('100%')
-      .backgroundColor('#F7F9FA')
-      .justifyContent(FlexAlign.Start)
-      .alignItems(HorizontalAlign.Center)
+      })
 
       // 中间列表区
       Column() {
@@ -386,17 +370,19 @@ struct VMsPage {
           TextInput({ placeholder: '搜索虚拟机的名字', text: this.searchText })
             .border({ color: '#E0E0E0', width: 1 })
             .borderRadius(24)
-            .height(40)
+            .height(STANDARD_TOUCH_TARGET)
             .padding({ left: 12, right: 12 })
             .width('70%')
+            .accessibilityText($r('app.string.a11y_search_vms'))
             .onChange((val: string) => this.searchText = val)
           Blank()
           Button('＋ 新建')
             .backgroundColor('#1A73E8')
             .fontColor(Color.White)
-            .borderRadius(20)
-            .height(36)
+            .borderRadius(22)
+            .height(STANDARD_TOUCH_TARGET)
             .padding({ left: 14, right: 14 })
+            .attributeModifier(new MinTouchTargetModifier())
             .onClick(() => this.createDialogController.open())
         }
         .width('100%')
@@ -416,42 +402,49 @@ struct VMsPage {
           Column() {
             ForEach(this.getFilteredVms(), (vm: VmMeta) => {
               Column() {
-                Row() {
-                  Text('★')
-                    .fontSize(18)
-                    .fontColor('#1A73E8')
-                    .margin({ right: 8 })
-                  Column() {
-                    Text(vm.name)
+                AccessibleActionContainer({
+                  label: `${vm.name}，${this.getStatusText(vm.status)}`,
+                  containerBgColor: '#FFFFFF',
+                  containerRadius: 12,
+                  containerPadding: { top: 10, bottom: 10, left: 14, right: 14 },
+                  onActivate: () => this.startVM(vm)
+                }) {
+                  Row() {
+                    Text('★')
                       .fontSize(18)
-                      .fontWeight(FontWeight.Medium)
-                    Text(`${vm.osType} · ${vm.cpuCount}核 · ${vm.memoryMB}MB · ${vm.diskSizeGB}GB`)
-                      .fontSize(14)
-                      .fontColor('#7A7A7A')
-                    Row() {
-                      Text(this.getSystemCamp(vm))
-                        .fontSize(12)
-                        .fontColor('#1A73E8')
-                        .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-                        .backgroundColor('#E8F1FF')
-                        .borderRadius(10)
-                        .margin({ right: 6 })
-                      Text(this.getCpuCamp(vm))
-                        .fontSize(12)
-                        .fontColor('#00897B')
-                        .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-                        .backgroundColor('#E0F2F1')
-                        .borderRadius(10)
+                      .fontColor('#1A73E8')
+                      .margin({ right: 8 })
+                      .accessibilityLevel('no')
+                    Column() {
+                      Text(vm.name)
+                        .fontSize(18)
+                        .fontWeight(FontWeight.Medium)
+                      Text(`${vm.osType} · ${vm.cpuCount}核 · ${vm.memoryMB}MB · ${vm.diskSizeGB}GB`)
+                        .fontSize(14)
+                        .fontColor('#7A7A7A')
+                      Row() {
+                        Text(this.getSystemCamp(vm))
+                          .fontSize(12)
+                          .fontColor('#1A73E8')
+                          .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+                          .backgroundColor('#E8F1FF')
+                          .borderRadius(10)
+                          .margin({ right: 6 })
+                        Text(this.getCpuCamp(vm))
+                          .fontSize(12)
+                          .fontColor('#00897B')
+                          .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+                          .backgroundColor('#E0F2F1')
+                          .borderRadius(10)
+                      }
                     }
+                    Blank()
+                    Text(this.getStatusText(vm.status))
+                      .fontSize(14)
+                      .fontColor(this.getStatusColor(vm.status))
                   }
-                  Blank()
-                  Text(this.getStatusText(vm.status))
-                    .fontSize(14)
-                    .fontColor(this.getStatusColor(vm.status))
+                  .width('100%')
                 }
-                .width('100%')
-                .padding({ top: 10, bottom: 10, left: 14, right: 14 })
-                .onClick(() => this.startVM(vm))
               }
               .backgroundColor('#FFFFFF')
               .borderRadius(12)
