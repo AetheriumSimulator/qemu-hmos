@@ -6,11 +6,11 @@
     },
     {
       "name": "titlebar_background",
-      "value": "#E8E8E8"
+      "value": "#E8E8EB"
     },
     {
       "name": "page_background",
-      "value": "#F2F2F7"
+      "value": "#F5F5F7"
     },
     {
       "name": "card_background",
@@ -18,31 +18,175 @@
     },
     {
       "name": "sidebar_background",
-      "value": "#F2F2F7"
+      "value": "#F0F0F2"
     },
     {
-      "name": "text_primary",
-      "value": "#000000"
-    },
-    {
-      "name": "text_secondary",
-      "value": "#8E8E93"
-    },
-    {
-      "name": "text_tertiary",
-      "value": "#C7C7CC"
-    },
-    {
-      "name": "divider",
-      "value": "#C6C6C8"
-    },
-    {
-      "name": "accent",
-      "value": "#007AFF"
+      "name": "surface_elevated",
+      "value": "#F7F7F8"
     },
     {
       "name": "sidebar_item_selected",
-      "value": "#007AFF"
+      "value": "#E6E6EA"
+    },
+    {
+      "name": "text_primary",
+      "value": "#111113"
+    },
+    {
+      "name": "text_secondary",
+      "value": "#525257"
+    },
+    {
+      "name": "text_tertiary",
+      "value": "#5C5C61"
+    },
+    {
+      "name": "divider",
+      "value": "#D1D1D6"
+    },
+    {
+      "name": "border",
+      "value": "#76767B"
+    },
+    {
+      "name": "shadow",
+      "value": "#1A000000"
+    },
+    {
+      "name": "accent",
+      "value": "#1C1C20"
+    },
+    {
+      "name": "accent_text",
+      "value": "#1C1C20"
+    },
+    {
+      "name": "accent_fill",
+      "value": "#222226"
+    },
+    {
+      "name": "accent_fill_pressed",
+      "value": "#36363C"
+    },
+    {
+      "name": "on_accent_text",
+      "value": "#FFFFFF"
+    },
+    {
+      "name": "on_semantic_text",
+      "value": "#FFFFFF"
+    },
+    {
+      "name": "action_success",
+      "value": "#1E6B3A"
+    },
+    {
+      "name": "action_warning",
+      "value": "#8F4B00"
+    },
+    {
+      "name": "action_danger",
+      "value": "#A62626"
+    },
+    {
+      "name": "status_running",
+      "value": "#1B6E3A"
+    },
+    {
+      "name": "status_warning",
+      "value": "#8A4B00"
+    },
+    {
+      "name": "status_failed",
+      "value": "#B42318"
+    },
+    {
+      "name": "status_stopped",
+      "value": "#525257"
+    },
+    {
+      "name": "status_info",
+      "value": "#2D4F73"
+    },
+    {
+      "name": "status_badge_bg",
+      "value": "#F0F0F2"
+    },
+    {
+      "name": "status_danger_bg",
+      "value": "#FCECEB"
+    },
+    {
+      "name": "status_running_on_dark",
+      "value": "#6BCB8B"
+    },
+    {
+      "name": "status_warning_on_dark",
+      "value": "#E5A95C"
+    },
+    {
+      "name": "status_failed_on_dark",
+      "value": "#F28B82"
+    },
+    {
+      "name": "status_stopped_on_dark",
+      "value": "#B4B4BA"
+    },
+    {
+      "name": "status_info_on_dark",
+      "value": "#8AB4DC"
+    },
+    {
+      "name": "console_background",
+      "value": "#0D0D0F"
+    },
+    {
+      "name": "console_surface",
+      "value": "#1C1C1E"
+    },
+    {
+      "name": "console_input_bg",
+      "value": "#162216"
+    },
+    {
+      "name": "console_text",
+      "value": "#7CE07C"
+    },
+    {
+      "name": "console_placeholder",
+      "value": "#6EBD6E"
+    },
+    {
+      "name": "vnc_background",
+      "value": "#000000"
+    },
+    {
+      "name": "vnc_chrome_bg",
+      "value": "#1A1A1C"
+    },
+    {
+      "name": "vnc_waiting_text",
+      "value": "#B4B4BA"
+    },
+    {
+      "name": "modifier_ctrl",
+      "value": "#A62626"
+    },
+    {
+      "name": "modifier_alt",
+      "value": "#186B66"
+    },
+    {
+      "name": "modifier_shift",
+      "value": "#1D5B73"
+    },
+    {
+      "name": "modifier_win",
+      "value": "#3B4D61"
+    },
+    {
+      "name": "modifier_ai",
+      "value": "#5B4370"
     }
   ]
 }

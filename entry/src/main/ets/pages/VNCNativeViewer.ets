@@ -211,28 +211,30 @@ struct VNCNativeViewer {
         Button('返回')
           .onClick(() => this.goBack())
           .height(36)
-          .backgroundColor('#333')
+          .backgroundColor($r('app.color.console_surface'))
+          .fontColor($r('app.color.on_semantic_text'))
+          .border({ width: 1, color: $r('app.color.divider') })
         
         Text(this.vmName || 'VNC')
           .fontSize(16)
           .fontWeight(FontWeight.Medium)
-          .fontColor('#FFF')
+          .fontColor($r('app.color.on_semantic_text'))
           .margin({ left: 12 })
         
         Blank()
         
         Text(this.status)
           .fontSize(12)
-          .fontColor(this.status.includes('❌') ? '#FF3B30' : 
-                    this.status.includes('✅') ? '#34C759' : '#888')
+          .fontColor(this.status.includes('❌') ? $r('app.color.status_failed_on_dark') : 
+                    this.status.includes('✅') ? $r('app.color.status_running_on_dark') : $r('app.color.vnc_waiting_text'))
       }
       .width('100%')
       .height(48)
       .padding({ left: 12, right: 12 })
-      .backgroundColor('#1A1A1A')
+      .backgroundColor($r('app.color.vnc_chrome_bg'))
 
       Row({ space: 8 }) {
-        Text(this.microphoneFeedback()).fontSize(12).fontColor('#CCCCCC').layoutWeight(1)
+        Text(this.microphoneFeedback()).fontSize(12).fontColor($r('app.color.vnc_waiting_text')).layoutWeight(1)
         if (this.canCancelMicrophone()) {
           Button(this.microphoneCancelLabel()).fontSize(12).height(32)
             .onClick((): void => { MicrophoneManager.getInstance().disable() })
@@ -295,21 +297,22 @@ struct VNCNativeViewer {
             if (!this.connected) {
               Text('未连接')
                 .fontSize(20)
-                .fontColor('#666')
+                .fontColor($r('app.color.vnc_waiting_text'))
               
               Button('重新连接')
                 .onClick(() => this.autoConnect())
                 .margin({ top: 16 })
-                .backgroundColor('#007AFF')
+                .backgroundColor($r('app.color.accent_fill'))
+                .fontColor($r('app.color.on_accent_text'))
             } else {
               LoadingProgress()
                 .width(40)
                 .height(40)
-                .color('#007AFF')
+                .color($r('app.color.vnc_waiting_text'))
               
               Text('等待画面...')
                 .fontSize(14)
-                .fontColor('#666')
+                .fontColor($r('app.color.vnc_waiting_text'))
                 .margin({ top: 12 })
             }
           }
@@ -318,11 +321,11 @@ struct VNCNativeViewer {
       }
       .width('100%')
       .layoutWeight(1)
-      .backgroundColor('#000')
+      .backgroundColor($r('app.color.vnc_background'))
     }
     .width('100%')
     .height('100%')
-    .backgroundColor('#1A1A1A')
+    .backgroundColor($r('app.color.vnc_chrome_bg'))
   }
 
   private clampPos(x: number, y: number): VncPoint {

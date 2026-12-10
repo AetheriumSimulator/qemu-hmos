@@ -15,11 +15,11 @@ export struct EmptyState {
       Column() {
         Text('💻')
           .fontSize(64)
-          .fontColor('#C7C7CC')
+          .fontColor($r('app.color.text_tertiary'))
         
         Text('/')
           .fontSize(32)
-          .fontColor('#C7C7CC')
+          .fontColor($r('app.color.text_tertiary'))
           .margin({ top: -20, left: 40 })
       }
       .margin({ bottom: 32 })
@@ -27,7 +27,7 @@ export struct EmptyState {
       // 主标题
       Text(this.title)
         .fontSize(20)
-        .fontColor('#000000')
+        .fontColor($r('app.color.text_primary'))
         .fontWeight(FontWeight.Medium)
         .margin({ bottom: 8 })
       
@@ -35,7 +35,7 @@ export struct EmptyState {
       if (this.subtitle) {
         Text(this.subtitle)
           .fontSize(14)
-          .fontColor('#8E8E93')
+          .fontColor($r('app.color.text_secondary'))
           .textAlign(TextAlign.Center)
           .maxLines(2)
           .margin({ bottom: 24 })
@@ -45,8 +45,8 @@ export struct EmptyState {
       if (this.showActionButton) {
         Button('去创建')
           .fontSize(16)
-          .fontColor('#FFFFFF')
-          .backgroundColor('#007AFF')
+          .fontColor($r('app.color.on_accent_text'))
+          .backgroundColor($r('app.color.accent_fill'))
           .borderRadius(12)
           .padding({ left: 24, right: 24, top: 12, bottom: 12 })
           .onClick(() => {
@@ -60,7 +60,7 @@ export struct EmptyState {
     .height('100%')
     .justifyContent(FlexAlign.Center)
     .alignItems(HorizontalAlign.Center)
-    .backgroundColor('#FFFFFF')
+    .backgroundColor($r('app.color.card_background'))
     .padding(32)
   }
 }

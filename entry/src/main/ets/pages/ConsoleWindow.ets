@@ -150,7 +150,7 @@ struct ConsoleWindow {
         Text(`🔧 ${this.vmName} - 串口控制台`)
           .fontSize(16)
           .fontWeight(FontWeight.Medium)
-          .fontColor('#FFFFFF')
+          .fontColor($r('app.color.on_semantic_text'))
         
         Blank()
         
@@ -159,10 +159,10 @@ struct ConsoleWindow {
           Circle()
             .width(8)
             .height(8)
-            .fill(this.isConnected ? '#34C759' : '#FF3B30')
+            .fill(this.isConnected ? $r('app.color.status_running_on_dark') : $r('app.color.status_failed_on_dark'))
           Text(this.isConnected ? 'TTY' : '断开')
             .fontSize(12)
-            .fontColor('#AAAAAA')
+            .fontColor($r('app.color.vnc_waiting_text'))
             .margin({ left: 6 })
         }
         
@@ -181,7 +181,7 @@ struct ConsoleWindow {
         
         // 关闭按钮
         Button() {
-          Text('✕').fontSize(16).fontColor('#888888')
+          Text('✕').fontSize(16).fontColor($r('app.color.vnc_waiting_text'))
         }
         .type(ButtonType.Circle)
         .width(32)
@@ -195,10 +195,10 @@ struct ConsoleWindow {
       .width('100%')
       .height(48)
       .padding({ left: 16, right: 16 })
-      .backgroundColor('rgba(30, 30, 30, 0.95)')
+      .backgroundColor($r('app.color.console_surface'))
 
       Row({ space: 8 }) {
-        Text(this.microphoneFeedback()).fontSize(12).fontColor('#CCCCCC').layoutWeight(1)
+        Text(this.microphoneFeedback()).fontSize(12).fontColor($r('app.color.vnc_waiting_text')).layoutWeight(1)
         if (this.canCancelMicrophone()) {
           Button(this.microphoneCancelLabel()).fontSize(12).height(32)
             .onClick((): void => { MicrophoneManager.getInstance().disable() })
@@ -222,7 +222,7 @@ struct ConsoleWindow {
             Text(this.parseAnsiColors(line))
               .fontSize(13)
               .fontFamily('monospace')
-              .fontColor('#00FF00')
+              .fontColor($r('app.color.console_text'))
               .width('100%')
               .textAlign(TextAlign.Start)
           })
@@ -233,7 +233,7 @@ struct ConsoleWindow {
       }
       .layoutWeight(1)
       .width('100%')
-      .backgroundColor('#0D0D0D')
+      .backgroundColor($r('app.color.console_background'))
       .scrollBar(BarState.Auto)
       
       // 输入区域
@@ -241,7 +241,7 @@ struct ConsoleWindow {
         Text('>')
           .fontSize(14)
           .fontFamily('monospace')
-          .fontColor('#00FF00')
+          .fontColor($r('app.color.console_text'))
           .margin({ right: 8 })
         
         TextInput({ text: this.inputText, placeholder: '输入命令...' })
@@ -249,11 +249,12 @@ struct ConsoleWindow {
           .height(40)
           .fontSize(14)
           .fontFamily('monospace')
-          .fontColor('#00FF00')
-          .placeholderColor('#336633')
-          .backgroundColor('rgba(0, 255, 0, 0.05)')
+          .fontColor($r('app.color.console_text'))
+          .placeholderColor($r('app.color.console_placeholder'))
+          .backgroundColor($r('app.color.console_input_bg'))
+          .border({ width: 1, color: $r('app.color.divider') })
           .borderRadius(8)
-          .caretColor('#00FF00')
+          .caretColor($r('app.color.console_text'))
           .onChange((val: string) => {
             this.inputText = val
           })
@@ -265,7 +266,8 @@ struct ConsoleWindow {
           .type(ButtonType.Capsule)
           .height(36)
           .fontSize(13)
-          .backgroundColor('#007AFF')
+          .backgroundColor($r('app.color.accent_fill'))
+          .fontColor($r('app.color.on_accent_text'))
           .margin({ left: 12 })
           .onClick(() => {
             this.sendCommand()
@@ -273,11 +275,11 @@ struct ConsoleWindow {
       }
       .width('100%')
       .padding({ left: 16, right: 16, top: 8, bottom: 16 })
-      .backgroundColor('rgba(30, 30, 30, 0.95)')
+      .backgroundColor($r('app.color.console_surface'))
     }
     .width('100%')
     .height('100%')
-    .backgroundColor('#0D0D0D')
+    .backgroundColor($r('app.color.console_background'))
   }
   
   // 简单的 ANSI 颜色解析（仅用于显示，实际颜色通过样式控制）

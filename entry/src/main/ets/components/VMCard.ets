@@ -48,12 +48,12 @@ export struct VMCard {
   // 获取状态颜色
   private getStatusColor(): ResourceColor {
     switch (this.vm.status) {
-      case 'running': return '#10B981'  // 绿色
-      case 'stopped': return '#6B7280'  // 灰色
-      case 'starting': return '#F59E0B' // 橙色
-      case 'stopping': return '#F59E0B' // 橙色
-      case 'failed': return '#EF4444'   // 红色
-      default: return '#9CA3AF'         // 浅灰
+      case 'running': return $r('app.color.status_running')
+      case 'stopped': return $r('app.color.status_stopped')
+      case 'starting': return $r('app.color.status_warning')
+      case 'stopping': return $r('app.color.status_warning')
+      case 'failed': return $r('app.color.status_failed')
+      default: return $r('app.color.status_stopped')
     }
   }
 
@@ -86,26 +86,18 @@ export struct VMCard {
   private getOsIconColor(): ResourceColor {
     const osLower = this.vm.osType.toLowerCase()
     if (osLower.includes('windows')) {
-      return '#0078D4'  // Windows 蓝
+      return $r('app.color.status_info')
     } else if (osLower.includes('linux') || osLower.includes('ubuntu')) {
-      return '#E95420'  // Ubuntu 橙
+      return $r('app.color.status_warning')
     } else if (osLower.includes('mac')) {
-      return '#555555'  // macOS 灰
+      return $r('app.color.text_primary')
     }
-    return '#6B7280'  // 默认灰色
+    return $r('app.color.text_secondary')
   }
   
   // 获取 OS 图标背景颜色
   private getOsIconBgColor(): ResourceColor {
-    const osLower = this.vm.osType.toLowerCase()
-    if (osLower.includes('windows')) {
-      return '#EBF5FF'  // 浅蓝背景
-    } else if (osLower.includes('linux') || osLower.includes('ubuntu')) {
-      return '#FEF3C7'  // 浅橙背景
-    } else if (osLower.includes('mac')) {
-      return '#F3F4F6'  // 浅灰背景
-    }
-    return '#F3F4F6'
+    return $r('app.color.surface_elevated')
   }
 
   // 状态指示器动画
@@ -133,12 +125,14 @@ export struct VMCard {
             Circle()
               .width(48)
               .height(48)
-              .fill(this.vm.status === 'running' ? this.getOsIconBgColor() : '#F3F4F6')
+              .fill(this.vm.status === 'running' ? this.getOsIconBgColor() : $r('app.color.sidebar_background'))
+              .stroke($r('app.color.divider'))
+              .strokeWidth(1)
             
             // 使用 SymbolGlyph 组件显示系统图标
             SymbolGlyph(this.getOsSymbol())
               .fontSize(24)
-              .fontColor([this.vm.status === 'running' ? this.getOsIconColor() : '#9CA3AF'])
+              .fontColor([this.vm.status === 'running' ? this.getOsIconColor() : $r('app.color.text_secondary')])
           }
           .width(48)
           .height(48)
@@ -147,22 +141,22 @@ export struct VMCard {
             Text(this.vm.name)
               .fontSize(17)
               .fontWeight(FontWeight.Medium)
-              .fontColor('#1F2937')
+              .fontColor($r('app.color.text_primary'))
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
             
             Row() {
               Text(this.vm.osType)
                 .fontSize(13)
-                .fontColor('#6B7280')
+                .fontColor($r('app.color.text_secondary'))
               
               Text(' • ')
                 .fontSize(13)
-                .fontColor('#D1D5DB')
+                .fontColor($r('app.color.text_tertiary'))
               
               Text(this.vm.config.archType || 'ARM64')
                 .fontSize(13)
-                .fontColor('#6B7280')
+                .fontColor($r('app.color.text_secondary'))
             }
             .margin({ top: 2 })
           }
@@ -187,7 +181,8 @@ export struct VMCard {
             .fontColor(this.getStatusColor())
         }
         .padding({ left: 10, right: 12, top: 6, bottom: 6 })
-        .backgroundColor(this.vm.status === 'running' ? '#ECFDF5' : '#F9FAFB')
+        .backgroundColor($r('app.color.status_badge_bg'))
+        .border({ width: 1, color: $r('app.color.divider') })
         .borderRadius(16)
       }
       .width('100%')
@@ -198,11 +193,11 @@ export struct VMCard {
         Column() {
           Text('CPU')
             .fontSize(11)
-            .fontColor('#9CA3AF')
+            .fontColor($r('app.color.text_tertiary'))
           Text(`${this.vm.config.cpuCount} 核`)
             .fontSize(14)
             .fontWeight(FontWeight.Medium)
-            .fontColor('#374151')
+            .fontColor($r('app.color.text_primary'))
             .margin({ top: 2 })
         }
         .layoutWeight(1)
@@ -211,17 +206,17 @@ export struct VMCard {
         Divider()
           .vertical(true)
           .height(32)
-          .color('#E5E7EB')
+          .color($r('app.color.divider'))
 
         // 内存
         Column() {
           Text('内存')
             .fontSize(11)
-            .fontColor('#9CA3AF')
+            .fontColor($r('app.color.text_tertiary'))
           Text(`${(this.vm.config.memoryMB / 1024).toFixed(0)} GB`)
             .fontSize(14)
             .fontWeight(FontWeight.Medium)
-            .fontColor('#374151')
+            .fontColor($r('app.color.text_primary'))
             .margin({ top: 2 })
         }
         .layoutWeight(1)
@@ -230,17 +225,17 @@ export struct VMCard {
         Divider()
           .vertical(true)
           .height(32)
-          .color('#E5E7EB')
+          .color($r('app.color.divider'))
 
         // 磁盘
         Column() {
           Text('磁盘')
             .fontSize(11)
-            .fontColor('#9CA3AF')
+            .fontColor($r('app.color.text_tertiary'))
           Text(`${this.vm.config.diskSizeGB} GB`)
             .fontSize(14)
             .fontWeight(FontWeight.Medium)
-            .fontColor('#374151')
+            .fontColor($r('app.color.text_primary'))
             .margin({ top: 2 })
         }
         .layoutWeight(1)
@@ -249,7 +244,8 @@ export struct VMCard {
       .width('100%')
       .padding({ top: 16, bottom: 16 })
       .margin({ top: 16 })
-      .backgroundColor('#F9FAFB')
+      .backgroundColor($r('app.color.surface_elevated'))
+      .border({ width: 1, color: $r('app.color.divider') })
       .borderRadius(12)
 
       // 操作按钮
@@ -259,8 +255,8 @@ export struct VMCard {
           .type(ButtonType.Capsule)
           .height(40)
           .layoutWeight(1)
-          .backgroundColor(this.vm.status === 'running' ? '#FEF3C7' : '#DCFCE7')
-          .fontColor(this.vm.status === 'running' ? '#D97706' : '#15803D')
+          .backgroundColor(this.vm.status === 'running' ? $r('app.color.action_warning') : $r('app.color.action_success'))
+          .fontColor($r('app.color.on_semantic_text'))
           .fontSize(14)
           .fontWeight(FontWeight.Medium)
           .enabled(!this.isLoading && this.vm.status !== 'starting' && this.vm.status !== 'stopping')
@@ -277,8 +273,9 @@ export struct VMCard {
           .type(ButtonType.Capsule)
           .height(40)
           .layoutWeight(1)
-          .backgroundColor(this.vm.status === 'running' ? '#DBEAFE' : '#F3F4F6')
-          .fontColor(this.vm.status === 'running' ? '#1D4ED8' : '#9CA3AF')
+          .backgroundColor(this.vm.status === 'running' ? $r('app.color.accent_fill') : $r('app.color.sidebar_background'))
+          .fontColor(this.vm.status === 'running' ? $r('app.color.on_accent_text') : $r('app.color.text_tertiary'))
+          .border({ width: this.vm.status === 'running' ? 0 : 1, color: $r('app.color.divider') })
           .fontSize(14)
           .fontWeight(FontWeight.Medium)
           .margin({ left: 8 })
@@ -288,12 +285,13 @@ export struct VMCard {
         Button() {
           Text('•••')
             .fontSize(16)
-            .fontColor('#6B7280')
+            .fontColor($r('app.color.text_secondary'))
         }
         .type(ButtonType.Circle)
         .width(40)
         .height(40)
-        .backgroundColor('#F3F4F6')
+        .backgroundColor($r('app.color.sidebar_background'))
+        .border({ width: 1, color: $r('app.color.divider') })
         .margin({ left: 8 })
         .bindMenu([
           {
@@ -314,13 +312,14 @@ export struct VMCard {
       .margin({ top: 16 })
     }
     .padding(20)
-    .backgroundColor(Color.White)
+    .backgroundColor($r('app.color.card_background'))
+    .border({ width: 1, color: $r('app.color.divider') })
     .borderRadius(20)
     .shadow({
-      radius: 16,
-      color: '#0000000D',
+      radius: 12,
+      color: $r('app.color.shadow'),
       offsetX: 0,
-      offsetY: 4
+      offsetY: 2
     })
     .width('100%')
   }

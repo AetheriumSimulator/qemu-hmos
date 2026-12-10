@@ -116,14 +116,14 @@ export struct MinePage {
 
                   Text(cap.supported ? '支持' : '不支持')
                     .fontSize(16)
-                    .fontColor(cap.supported ? this.currentTheme.secondaryTextColor : Color.Red)
+                    .fontColor(cap.supported ? this.currentTheme.statusRunning : this.currentTheme.errorColor)
                 }
                 .width('100%')
 
                 if (!cap.supported && cap.tip) {
                   Text(cap.tip)
                     .fontSize(14)
-                    .fontColor(Color.Red)
+                    .fontColor(this.currentTheme.errorColor)
                     .margin({ top: 4 })
                 }
               }
