@@ -6,6 +6,8 @@ import fs from '@ohos.file.fs'
 import picker from '@ohos.file.picker'
 import common from '@ohos.app.ability.common'
 import hilog from '@ohos.hilog'
+import { AccessibilityAnnouncer } from '../utils/AccessibilityAnnouncer'
+import { StatusBanner } from './StatusBanner'
 
 // ISO 文件信息
 interface IsoFileInfo {
@@ -26,6 +28,7 @@ export struct IsoManager {
 
   // ISO 存储目录
   private readonly isoDir: string = '/data/storage/el2/base/haps/entry/files/isos'
+  private announcer: AccessibilityAnnouncer = AccessibilityAnnouncer.getInstance()
 
   aboutToAppear() {
     this.refreshIsoList()
@@ -37,6 +40,7 @@ export struct IsoManager {
     this.errorMessage = ''
     this.isoFiles = []
     this.totalSize = 0
+    this.announcer.announcePolite('正在加载 ISO 镜像列表', 'iso_list_loading', 500)
 
     try {
       // 确保目录存在
@@ -69,9 +73,11 @@ export struct IsoManager {
       // 按修改时间排序（最新的在前）
       isoList.sort((a, b) => b.modifiedTime - a.modifiedTime)
       this.isoFiles = isoList
+      this.announcer.announcePolite(`ISO 镜像列表加载完成，共 ${isoList.length} 个镜像`, 'iso_list_loaded', 500)
 
     } catch (e) {
       this.errorMessage = '读取 ISO 列表失败: ' + (e as Error).message
+      this.announcer.announceAssertive(this.errorMessage)
       hilog.error(0x0000, 'ISO_MANAGER', '读取 ISO 列表失败: %{public}s', (e as Error).message)
     } finally {
       this.isLoading = false
@@ -97,6 +103,7 @@ export struct IsoManager {
       // 检查是否已在沙箱中
       if (srcPath.startsWith(this.isoDir)) {
         this.errorMessage = '该文件已在 ISO 目录中'
+        this.announcer.announceAssertive(this.errorMessage)
         return
       }
 
@@ -107,6 +114,7 @@ export struct IsoManager {
 
       const fileName = srcPath.split('/').pop() || 'image.iso'
       const dstPath = this.isoDir + '/' + fileName
+      this.announcer.announcePolite(`开始复制 ISO 镜像 ${fileName}`, 'iso_copy_start', 300)
 
       // 确保目录存在
       try {
@@ -123,13 +131,19 @@ export struct IsoManager {
       const chunkSize = 4 * 1024 * 1024  // 4MB
       const buf = new ArrayBuffer(chunkSize)
       let copiedBytes = 0
+      let lastAnnouncedMilestone = 0
 
       while (true) {
         const n: number = await fs.read(src.fd, buf)
         if (!n || n <= 0) break
         await fs.write(dst.fd, buf.slice(0, n))
         copiedBytes += n
-        this.copyProgress = Math.round((copiedBytes / totalBytes) * 100)
+        this.copyProgress = totalBytes > 0 ? Math.min(100, Math.round((copiedBytes / totalBytes) * 100)) : 0
+        const milestone = Math.floor(this.copyProgress / 25) * 25
+        if (milestone >= 25 && milestone > lastAnnouncedMilestone) {
+          lastAnnouncedMilestone = milestone
+          this.announcer.announcePolite(`正在复制 ${fileName}，已完成 ${milestone}%`, 'iso_copy_progress', 500)
+        }
         if (n < chunkSize) break
       }
 
@@ -137,12 +151,14 @@ export struct IsoManager {
       await fs.close(dst)
 
       hilog.info(0x0000, 'ISO_MANAGER', 'ISO 复制成功: %{public}s', fileName)
+      this.announcer.announcePolite(`ISO 镜像 ${fileName} 复制完成`, 'iso_copy_done', 300)
 
       // 刷新列表
       await this.refreshIsoList()
 
     } catch (e) {
       this.errorMessage = '复制 ISO 失败: ' + (e as Error).message
+      this.announcer.announceAssertive(this.errorMessage)
       hilog.error(0x0000, 'ISO_MANAGER', '复制 ISO 失败: %{public}s', (e as Error).message)
     } finally {
       this.isCopying = false
@@ -166,9 +182,11 @@ export struct IsoManager {
           try {
             await fs.unlink(iso.path)
             hilog.info(0x0000, 'ISO_MANAGER', 'ISO 已删除: %{public}s', iso.name)
+            this.announcer.announcePolite(`已删除 ISO 镜像 ${iso.name}`)
             await this.refreshIsoList()
           } catch (e) {
             this.errorMessage = '删除失败: ' + (e as Error).message
+            this.announcer.announceAssertive(this.errorMessage)
           }
         }
       }
@@ -228,14 +246,17 @@ export struct IsoManager {
         .width('100%')
         .padding(16)
         .backgroundColor('#F5F5F5')
+        .accessibilityGroup(true)
+        .accessibilityText(`正在复制 ISO 镜像，进度 ${this.copyProgress}%`)
       }
 
       // 错误提示
       if (this.errorMessage.length > 0) {
-        Text(this.errorMessage)
-          .fontSize(14)
-          .fontColor(Color.Red)
-          .padding(16)
+        Column() {
+          StatusBanner({ message: this.errorMessage, tone: 'error' })
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 8, bottom: 8 })
       }
 
       // 加载中
@@ -244,6 +265,7 @@ export struct IsoManager {
           .width(40)
           .height(40)
           .margin(20)
+          .accessibilityText('正在加载 ISO 镜像列表')
       }
 
       // ISO 列表

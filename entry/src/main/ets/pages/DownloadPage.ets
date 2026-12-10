@@ -1,5 +1,35 @@
-import { router } from '@kit.ArkUI';
+import { promptAction, router } from '@kit.ArkUI';
 import { DownloadManager, DownloadTask, DownloadStatus } from '../components/DownloadManager';
+import { FormFieldError } from '../components/FormFieldError';
+import { StatusBanner } from '../components/StatusBanner';
+import { AccessibilityAnnouncer } from '../utils/AccessibilityAnnouncer';
+
+export function validateDownloadUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    return '请输入下载链接';
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return '下载链接仅支持 http 或 https 协议';
+    }
+    return '';
+  } catch (_) {
+    return '下载链接格式无效，请输入完整的 http 或 https 地址';
+  }
+}
+
+export function extractSafeFilenameFromUrl(rawUrl: string): string {
+  try {
+    const urlObj = new URL(rawUrl.trim());
+    const pathname = urlObj.pathname;
+    const filename = pathname.split('/').pop() || 'download';
+    return filename;
+  } catch (_) {
+    return 'download';
+  }
+}
 
 @Entry
 @Component
@@ -9,41 +39,79 @@ struct DownloadPage {
   @State showAddDialog: boolean = false;
   @State newDownloadUrl: string = '';
   @State newDownloadFilename: string = '';
+  @State urlError: string = '';
+
+  private announcer: AccessibilityAnnouncer = AccessibilityAnnouncer.getInstance();
+  private lastTaskStatuses: Map<string, DownloadStatus> = new Map();
+  private refreshTimer: number = -1;
 
   aboutToAppear() {
-    this.loadTasks();
+    this.loadTasks(false);
+    if (this.refreshTimer === -1) {
+      this.refreshTimer = setInterval((): void => {
+        this.loadTasks(true);
+      }, 1500);
+    }
   }
 
-  private loadTasks() {
-    this.tasks = this.downloadManager.getAllTasks();
+  aboutToDisappear() {
+    if (this.refreshTimer !== -1) {
+      clearInterval(this.refreshTimer);
+      this.refreshTimer = -1;
+    }
+  }
+
+  private loadTasks(announceChanges: boolean = true) {
+    const nextTasks = this.downloadManager.getAllTasks();
+    if (announceChanges) {
+      for (const task of nextTasks) {
+        const prevStatus = this.lastTaskStatuses.get(task.id);
+        if (prevStatus !== undefined && prevStatus !== task.status) {
+          if (task.status === DownloadStatus.FAILED) {
+            const detail = task.error ? `：${task.error}` : '';
+            this.announcer.announceAssertive(`下载失败，${task.filename}${detail}`);
+          } else if (task.status === DownloadStatus.COMPLETED) {
+            this.announcer.announcePolite(`下载完成，${task.filename}`, `download_done_${task.id}`, 500);
+          }
+        }
+      }
+    }
+    this.lastTaskStatuses.clear();
+    for (const task of nextTasks) {
+      this.lastTaskStatuses.set(task.id, task.status);
+    }
+    this.tasks = nextTasks;
   }
 
   private async addDownload() {
-    if (!this.newDownloadUrl.trim()) {
-      promptAction.showToast({ message: '请输入下载链接' });
+    const validationError = validateDownloadUrl(this.newDownloadUrl);
+    if (validationError.length > 0) {
+      this.urlError = validationError;
+      this.announcer.announceAssertive(`下载链接错误：${validationError}`);
+      promptAction.showToast({ message: validationError });
       return;
     }
 
-    const filename = this.newDownloadFilename.trim() || this.extractFilenameFromUrl(this.newDownloadUrl);
+    this.urlError = '';
+    const trimmedUrl = this.newDownloadUrl.trim();
+    const filename = this.newDownloadFilename.trim() || extractSafeFilenameFromUrl(trimmedUrl);
     const localPath = `/data/storage/el2/base/haps/entry/files/downloads/${filename}`;
 
     try {
-      await this.downloadManager.addTask(this.newDownloadUrl, filename, localPath);
+      await this.downloadManager.addTask(trimmedUrl, filename, localPath);
       this.newDownloadUrl = '';
       this.newDownloadFilename = '';
+      this.urlError = '';
       this.showAddDialog = false;
-      this.loadTasks();
+      this.loadTasks(true);
       promptAction.showToast({ message: '下载任务已添加' });
+      this.announcer.announcePolite(`下载任务已添加：${filename}`);
     } catch (error) {
-      promptAction.showToast({ message: `添加下载失败: ${error}` });
+      const errMsg = `添加下载失败: ${(error as Error).message || String(error)}`;
+      this.urlError = errMsg;
+      this.announcer.announceAssertive(errMsg);
+      promptAction.showToast({ message: errMsg });
     }
-  }
-
-  private extractFilenameFromUrl(url: string): string {
-    const urlObj = new URL(url);
-    const pathname = urlObj.pathname;
-    const filename = pathname.split('/').pop() || 'download';
-    return filename;
   }
 
   private pauseTask(taskId: string) {
@@ -188,6 +256,18 @@ struct DownloadPage {
                 .width('100%')
                 .margin({ bottom: 8 })
 
+                // 失败原因提示
+                if (task.status === DownloadStatus.FAILED) {
+                  Column() {
+                    StatusBanner({
+                      message: task.error && task.error.trim().length > 0 ? task.error : '下载失败，请检查网络或链接后重试',
+                      tone: 'error'
+                    })
+                  }
+                  .width('100%')
+                  .margin({ bottom: 8 })
+                }
+
                 // 操作按钮
                 Row() {
                   if (task.status === DownloadStatus.DOWNLOADING) {
@@ -248,19 +328,39 @@ struct DownloadPage {
             .fontWeight(FontWeight.Medium)
             .margin({ bottom: 20 })
 
-          TextInput({ placeholder: '请输入下载链接' })
-            .value(this.newDownloadUrl)
-            .onChange((value: string) => this.newDownloadUrl = value)
-            .margin({ bottom: 16 })
+          TextInput({ text: this.newDownloadUrl, placeholder: '请输入下载链接（必填）' })
+            .onChange((value: string) => {
+              this.newDownloadUrl = value;
+              if (this.urlError.length > 0 && value.trim().length > 0) {
+                this.urlError = '';
+              }
+            })
+            .border({
+              width: this.urlError.length > 0 ? 1.5 : 0,
+              color: '#B71C1C'
+            })
+            .accessibilityText('下载链接，必填')
+            .accessibilityDescription(this.urlError.length > 0 ? `错误：${this.urlError}` : '请输入 http 或 https 下载地址')
+            .margin({ bottom: this.urlError.length > 0 ? 6 : 16 })
 
-          TextInput({ placeholder: '文件名（可选）' })
-            .value(this.newDownloadFilename)
+          if (this.urlError.length > 0) {
+            Column() {
+              FormFieldError({ message: this.urlError, fieldName: '下载链接' })
+            }
+            .width('100%')
+            .margin({ bottom: 16 })
+          }
+
+          TextInput({ text: this.newDownloadFilename, placeholder: '文件名（可选）' })
             .onChange((value: string) => this.newDownloadFilename = value)
             .margin({ bottom: 20 })
 
           Row() {
             Button('取消')
-              .onClick(() => this.showAddDialog = false)
+              .onClick(() => {
+                this.urlError = '';
+                this.showAddDialog = false;
+              })
               .flexGrow(1)
               .margin({ right: 8 })
 

@@ -6,6 +6,7 @@ import common from '@ohos.app.ability.common'
 import hilog from '@ohos.hilog'
 import { QemuVMManager } from '../managers/QemuVMManager'
 import { MicrophoneManager } from '../managers/MicrophoneManager'
+import { AccessibilityAnnouncer } from '../utils/AccessibilityAnnouncer'
 import qemu from 'qemu_hmos'
 
 @Entry({ useSharedStorage: true })
@@ -29,9 +30,12 @@ struct ConsoleWindow {
   private scrollerRef: Scroller = new Scroller()
   private maxLines: number = 1000
   private microphoneTimer: number = -1
+  private announcer: AccessibilityAnnouncer = AccessibilityAnnouncer.getInstance()
+  private lastAnnouncedMicFeedback: string = ''
   
   aboutToAppear(): void {
     this.refreshMicrophoneSession()
+    this.lastAnnouncedMicFeedback = this.microphoneFeedback()
     if (this.microphoneTimer === -1) {
       this.microphoneTimer = setInterval((): void => { this.refreshMicrophoneSession() }, 500)
     }
@@ -41,11 +45,11 @@ struct ConsoleWindow {
     this.setupConsoleCallback()
     
     // 添加欢迎信息
-    this.appendOutput(`\x1b[32m╭──────────────────────────────────────╮\x1b[0m`)
-    this.appendOutput(`\x1b[32m│\x1b[0m  QEMU Serial Console - ${this.vmName}`)
-    this.appendOutput(`\x1b[32m│\x1b[0m  Type commands and press Enter to send`)
-    this.appendOutput(`\x1b[32m╰──────────────────────────────────────╯\x1b[0m`)
-    this.appendOutput('')
+    this.appendOutput(`\x1b[32m╭──────────────────────────────────────╮\x1b[0m`, false)
+    this.appendOutput(`\x1b[32m│\x1b[0m  QEMU Serial Console - ${this.vmName}`, false)
+    this.appendOutput(`\x1b[32m│\x1b[0m  Type commands and press Enter to send`, false)
+    this.appendOutput(`\x1b[32m╰──────────────────────────────────────╯\x1b[0m`, false)
+    this.appendOutput('', false)
   }
 
   aboutToDisappear(): void {
@@ -62,6 +66,11 @@ struct ConsoleWindow {
     } catch (_) {
       this.microphoneSessionValid = false
     }
+    const feedback = this.microphoneFeedback()
+    if (this.lastAnnouncedMicFeedback.length > 0 && feedback !== this.lastAnnouncedMicFeedback) {
+      this.announcer.announcePolite(`麦克风状态：${feedback}`, 'console_mic_status', 500)
+    }
+    this.lastAnnouncedMicFeedback = feedback
   }
 
   private matchesMicrophone(): boolean {
@@ -97,17 +106,34 @@ struct ConsoleWindow {
     void MicrophoneManager.getInstance().enable(this.vmName, useSettings, context)
   }
   
+  private updateConnectionState(connected: boolean): void {
+    if (this.isConnected === connected) {
+      return
+    }
+    this.isConnected = connected
+    const stateLabel = connected ? '串口控制台已连接 TTY' : '串口控制台已断开'
+    if (connected) {
+      this.announcer.announcePolite(stateLabel, 'console_connection_state', 300)
+    } else {
+      this.announcer.announceAssertive(stateLabel)
+    }
+  }
+
   private setupConsoleCallback(): void {
     try {
       QemuVMManager.getInstance().setConsoleCallback((data: string) => {
-        this.appendOutput(data)
+        this.appendOutput(data, true)
       })
+      this.updateConnectionState(true)
     } catch (e) {
-      hilog.error(0x0000, 'ConsoleWindow', '设置控制台回调失败: %{public}s', (e as Error).message)
+      const msg = (e as Error).message || '未知错误'
+      this.updateConnectionState(false)
+      this.announcer.announceAssertive(`设置控制台回调失败：${msg}`)
+      hilog.error(0x0000, 'ConsoleWindow', '设置控制台回调失败: %{public}s', msg)
     }
   }
   
-  private appendOutput(text: string): void {
+  private appendOutput(text: string, announceThrottled: boolean = false): void {
     // 按行分割
     const lines = text.split('\n')
     for (const line of lines) {
@@ -117,6 +143,13 @@ struct ConsoleWindow {
     // 限制最大行数
     if (this.consoleOutput.length > this.maxLines) {
       this.consoleOutput = this.consoleOutput.slice(-this.maxLines)
+    }
+
+    if (announceThrottled) {
+      const plain = this.parseAnsiColors(text).trim()
+      if (plain.length > 0) {
+        this.announcer.announcePolite(`控制台输出：${plain.slice(0, 120)}`, 'console_output', 2500)
+      }
     }
     
     // 滚动到底部
@@ -132,13 +165,15 @@ struct ConsoleWindow {
     this.inputText = ''
     
     // 显示输入的命令
-    this.appendOutput(`\x1b[36m> ${cmd}\x1b[0m`)
+    this.appendOutput(`\x1b[36m> ${cmd}\x1b[0m`, false)
     
     // 发送到 QEMU
     try {
       QemuVMManager.getInstance().writeToVmConsole(cmd + '\n')
     } catch (e) {
-      this.appendOutput(`\x1b[31m[错误] 发送失败: ${(e as Error).message}\x1b[0m`)
+      const errMsg = `[错误] 发送失败: ${(e as Error).message}`
+      this.appendOutput(`\x1b[31m${errMsg}\x1b[0m`, false)
+      this.announcer.announceAssertive(errMsg)
     }
   }
   
@@ -151,6 +186,7 @@ struct ConsoleWindow {
           .fontSize(16)
           .fontWeight(FontWeight.Medium)
           .fontColor('#FFFFFF')
+          .accessibilityText(`${this.vmName} 串口控制台`)
         
         Blank()
         
@@ -162,9 +198,11 @@ struct ConsoleWindow {
             .fill(this.isConnected ? '#34C759' : '#FF3B30')
           Text(this.isConnected ? 'TTY' : '断开')
             .fontSize(12)
-            .fontColor('#AAAAAA')
+            .fontColor('#CCCCCC')
             .margin({ left: 6 })
         }
+        .accessibilityGroup(true)
+        .accessibilityText(this.isConnected ? '连接状态：已连接 TTY' : '连接状态：已断开')
         
         // 清屏按钮
         Button() {
@@ -175,19 +213,24 @@ struct ConsoleWindow {
         .height(32)
         .backgroundColor('rgba(255, 255, 255, 0.1)')
         .margin({ left: 12 })
+        .accessibilityGroup(true)
+        .accessibilityText('清空控制台输出')
         .onClick(() => {
           this.consoleOutput = []
+          this.announcer.announcePolite('控制台输出已清空')
         })
         
         // 关闭按钮
         Button() {
-          Text('✕').fontSize(16).fontColor('#888888')
+          Text('✕').fontSize(16).fontColor('#CCCCCC')
         }
         .type(ButtonType.Circle)
         .width(32)
         .height(32)
         .backgroundColor('rgba(255, 255, 255, 0.1)')
         .margin({ left: 8 })
+        .accessibilityGroup(true)
+        .accessibilityText('关闭串口控制台窗口')
         .onClick(() => {
           this.closeWindow()
         })
@@ -198,7 +241,11 @@ struct ConsoleWindow {
       .backgroundColor('rgba(30, 30, 30, 0.95)')
 
       Row({ space: 8 }) {
-        Text(this.microphoneFeedback()).fontSize(12).fontColor('#CCCCCC').layoutWeight(1)
+        Text(this.microphoneFeedback())
+          .fontSize(12)
+          .fontColor('#CCCCCC')
+          .layoutWeight(1)
+          .accessibilityText(`麦克风状态：${this.microphoneFeedback()}`)
         if (this.canCancelMicrophone()) {
           Button(this.microphoneCancelLabel()).fontSize(12).height(32)
             .onClick((): void => { MicrophoneManager.getInstance().disable() })

@@ -3,6 +3,8 @@ import hilog from '@ohos.hilog'
 import image from '@ohos.multimedia.image'
 import qemu from 'qemu_hmos'
 import { MicrophoneManager } from '../managers/MicrophoneManager'
+import { AccessibilityAnnouncer, stripDecorativeEmojis } from '../utils/AccessibilityAnnouncer'
+import { VncKeyboardController } from '../utils/VncKeyboardController'
 
 interface VncPoint {
   x: number
@@ -49,6 +51,9 @@ struct VNCNativeViewer {
   private buttonMask: number = 0  // VNC button mask (1=left,2=middle,4=right,8=wheel up,16=wheel down)
   private lastInputLogTs: number = 0
   private microphoneTimer: number = -1
+  private keyboardController: VncKeyboardController = new VncKeyboardController()
+  private announcer: AccessibilityAnnouncer = AccessibilityAnnouncer.getInstance()
+  private lastAnnouncedMicFeedback: string = ''
 
   private inputApi(): QemuVncInputApi {
     return qemu as QemuVncInputApi
@@ -56,6 +61,7 @@ struct VNCNativeViewer {
 
   aboutToAppear() {
     this.refreshMicrophoneSession()
+    this.lastAnnouncedMicFeedback = this.microphoneFeedback()
     if (this.microphoneTimer === -1) {
       this.microphoneTimer = setInterval((): void => { this.refreshMicrophoneSession() }, 500)
     }
@@ -71,6 +77,7 @@ struct VNCNativeViewer {
       clearInterval(this.microphoneTimer)
       this.microphoneTimer = -1
     }
+    this.releaseGuestModifiers()
     this.stopRendering()
     this.disconnectNative()
   }
@@ -82,6 +89,11 @@ struct VNCNativeViewer {
     } catch (_) {
       this.microphoneSessionValid = false
     }
+    const feedback = this.microphoneFeedback()
+    if (this.lastAnnouncedMicFeedback.length > 0 && feedback !== this.lastAnnouncedMicFeedback) {
+      this.announcer.announcePolite(`麦克风状态：${feedback}`, 'vnc_mic_status', 500)
+    }
+    this.lastAnnouncedMicFeedback = feedback
   }
 
   private matchesMicrophone(): boolean {
@@ -118,17 +130,41 @@ struct VNCNativeViewer {
     void MicrophoneManager.getInstance().enable(this.vmName, useSettings, context)
   }
 
+  private setVncStatus(nextStatus: string, isError: boolean = false): void {
+    this.status = nextStatus
+    const spoken = stripDecorativeEmojis(nextStatus)
+    if (spoken.length === 0) {
+      return
+    }
+    if (isError) {
+      this.announcer.announceAssertive(`VNC 状态：${spoken}`)
+    } else {
+      this.announcer.announcePolite(`VNC 状态：${spoken}`, 'vnc_connection_status', 300)
+    }
+  }
+
+  private releaseGuestModifiers(keysyms?: number[]): void {
+    const toRelease = keysyms ?? this.keyboardController.releaseAllModifiers()
+    const api = this.inputApi()
+    if (!api.vncSendKey || this.sessionId <= 0) {
+      return
+    }
+    for (const keysym of toRelease) {
+      api.vncSendKey(this.sessionId, keysym, false)
+    }
+  }
+
   async autoConnect() {
     if (!qemu.vncAvailable || !qemu.vncCreate || !qemu.vncConnect || !qemu.vncGetFrame || !qemu.vncDisconnect) {
-      this.status = '❌ 原生VNC不可用'
+      this.setVncStatus('❌ 原生VNC不可用', true)
       return
     }
 
-    this.status = `🔗 连接 ${this.vncHost}:${this.vncPort}...`
+    this.setVncStatus(`🔗 连接 ${this.vncHost}:${this.vncPort}...`, false)
     
     // 创建/连接会话
     if (!qemu.vncAvailable()) {
-      this.status = '❌ 原生VNC不可用'
+      this.setVncStatus('❌ 原生VNC不可用', true)
       return
     }
     if (this.sessionId <= 0) {
@@ -138,10 +174,10 @@ struct VNCNativeViewer {
     this.connected = connected
 
     if (connected) {
-      this.status = '✅ 已连接'
+      this.setVncStatus('✅ 已连接', false)
       this.startRendering()
     } else {
-      this.status = '❌ 连接失败，请确保 VM 已启动'
+      this.setVncStatus('❌ 连接失败，请确保 VM 已启动', true)
     }
   }
 
@@ -209,22 +245,33 @@ struct VNCNativeViewer {
       // 顶部状态栏
       Row() {
         Button('返回')
+          .id('vnc_back_button')
           .onClick(() => this.goBack())
           .height(36)
           .backgroundColor('#333')
+          .accessibilityText('返回虚拟机列表')
         
         Text(this.vmName || 'VNC')
           .fontSize(16)
           .fontWeight(FontWeight.Medium)
           .fontColor('#FFF')
           .margin({ left: 12 })
+
+        if (this.connected) {
+          Text('按 Ctrl+Alt+Esc 退出键盘捕获')
+            .fontSize(12)
+            .fontColor('#CCCCCC')
+            .margin({ left: 12 })
+            .accessibilityText('键盘捕获退出提示：按 Ctrl 加 Alt 加 Esc 退出键盘捕获')
+        }
         
         Blank()
         
         Text(this.status)
           .fontSize(12)
-          .fontColor(this.status.includes('❌') ? '#FF3B30' : 
-                    this.status.includes('✅') ? '#34C759' : '#888')
+          .fontColor(this.status.includes('❌') ? '#FF6961' : 
+                    this.status.includes('✅') ? '#34C759' : '#CCCCCC')
+          .accessibilityText(`VNC 连接状态：${stripDecorativeEmojis(this.status)}`)
       }
       .width('100%')
       .height(48)
@@ -232,7 +279,11 @@ struct VNCNativeViewer {
       .backgroundColor('#1A1A1A')
 
       Row({ space: 8 }) {
-        Text(this.microphoneFeedback()).fontSize(12).fontColor('#CCCCCC').layoutWeight(1)
+        Text(this.microphoneFeedback())
+          .fontSize(12)
+          .fontColor('#CCCCCC')
+          .layoutWeight(1)
+          .accessibilityText(`麦克风状态：${this.microphoneFeedback()}`)
         if (this.canCancelMicrophone()) {
           Button(this.microphoneCancelLabel()).fontSize(12).height(32)
             .onClick((): void => { MicrophoneManager.getInstance().disable() })
@@ -253,14 +304,20 @@ struct VNCNativeViewer {
       Stack() {
         if (this.pixelMap) {
           Image(this.pixelMap)
+            .id('vnc_display_canvas')
             .width('100%')
             .height('100%')
             .objectFit(ImageFit.Contain)
             .focusable(true)
             // 关键：点到画面就自动获得焦点，否则键盘事件很容易收不到
             .focusOnTouch(true)
+            .accessibilityText(`${this.vmName || '虚拟机'} 远程桌面画面`)
+            .accessibilityDescription('远程桌面已捕获键盘输入，按 Ctrl 加 Alt 加 Esc 退出键盘捕获并返回工具栏')
             .onFocus(() => { this.hasFocus = true })
-            .onBlur(() => { this.hasFocus = false })
+            .onBlur(() => {
+              this.hasFocus = false
+              this.releaseGuestModifiers()
+            })
             .onAreaChange((_, newArea) => {
               const w = Number(newArea.width)
               const h = Number(newArea.height)
@@ -269,6 +326,25 @@ struct VNCNativeViewer {
             })
             // 键盘：需要组件获得焦点才能收到 KeyEvent（HarmonyOS 输入模型）
             .onKeyEvent((event: KeyEvent) => {
+              const anyEvent = event as ExtendedKeyEvent
+              const decision = this.keyboardController.handleKey({
+                isDown: event.type === KeyType.Down,
+                isUp: event.type === KeyType.Up,
+                keyText: typeof anyEvent.keyText === 'string' ? anyEvent.keyText : undefined,
+                keyCode: typeof anyEvent.keyCode === 'number' ? anyEvent.keyCode : undefined
+              })
+              if (decision.shouldReleaseFocus) {
+                this.releaseGuestModifiers(decision.keysymsToRelease)
+                this.hasFocus = false
+                try {
+                  focusControl.requestFocus('vnc_back_button')
+                } catch (_) {
+                  // Even if focus handoff fails, keep modifier state cleared and do not forward Escape
+                }
+                this.announcer.announceAssertive('已退出远程桌面键盘捕获，焦点已返回工具栏')
+                return true
+              }
+
               // 最小可用映射：字母数字/常见控制键（键盘输入的核心参考：HarmonyOS input overview）
               const keysym = this.mapKeyToX11Keysym(event)
               if (keysym > 0) {
@@ -319,6 +395,10 @@ struct VNCNativeViewer {
       .width('100%')
       .layoutWeight(1)
       .backgroundColor('#000')
+      .border({
+        width: this.hasFocus ? 2 : 0,
+        color: '#0A84FF'
+      })
     }
     .width('100%')
     .height('100%')

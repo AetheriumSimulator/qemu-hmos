@@ -8,6 +8,8 @@
 
 import filePicker from '@ohos.file.picker'
 import hilog from '@ohos.hilog'
+import { AccessibilityAnnouncer } from '../utils/AccessibilityAnnouncer'
+import { StatusBanner } from './StatusBanner'
 
 // 向导步骤定义
 type WizardMode = 'normal' | 'advanced'
@@ -111,6 +113,10 @@ export struct VMCreateWizard {
   @State isoPath: string = ''
   @State importedDiskPath: string = ''
   @State vmName: string = ''
+  @State diskStepError: string = ''
+  @State imageStepError: string = ''
+
+  private announcer: AccessibilityAnnouncer = AccessibilityAnnouncer.getInstance()
   
   // 默认机器选项（当外部没有提供 machineOptions 时使用）
   private defaultMachines: MachineOption[] = [
@@ -635,6 +641,11 @@ export struct VMCreateWizard {
             .fontColor($r('app.color.text_primary'))
             .onClick(() => this.selectDisk())
         }.width('100%').padding(12).backgroundColor($r('app.color.card_background')).borderRadius(12)
+        if (this.diskStepError.length > 0) {
+          Column() {
+            StatusBanner({ message: this.diskStepError, tone: 'error' })
+          }.width('100%').margin({ top: 8 })
+        }
       }.width('100%').margin({ top: 24 }).alignItems(HorizontalAlign.Start)
 
       // 不需要新硬盘选项
@@ -692,6 +703,11 @@ export struct VMCreateWizard {
             .backgroundColor($r('app.color.accent'))
             .onClick(() => this.selectISO())
         }.width('100%').padding(12).backgroundColor($r('app.color.card_background')).borderRadius(12)
+        if (this.imageStepError.length > 0) {
+          Column() {
+            StatusBanner({ message: this.imageStepError, tone: 'error' })
+          }.width('100%').margin({ top: 8 })
+        }
       }.width('100%').margin({ bottom: 20 }).alignItems(HorizontalAlign.Start)
       
       // 提示
@@ -872,26 +888,36 @@ export struct VMCreateWizard {
   }
   
   private async selectISO(): Promise<void> {
+    this.imageStepError = ''
     try {
       const docPicker = new filePicker.DocumentViewPicker()
       const result = await docPicker.select({ maxSelectNumber: 1 })
       if (result && result.length > 0) {
         this.isoPath = this.normalizeDocumentPath(result[0])
+        this.announcer.announcePolite(`已选择安装镜像 ${this.getFileName(this.isoPath)}`)
       }
     } catch (e) {
-      hilog.error(0x0000, 'VMCreateWizard', '选择ISO失败: %{public}s', (e as Error).message)
+      const msg = (e as Error).message || '无法访问所选镜像文件'
+      this.imageStepError = `选择 ISO 镜像失败：${msg}`
+      this.announcer.announceAssertive(this.imageStepError)
+      hilog.error(0x0000, 'VMCreateWizard', '选择ISO失败: %{public}s', msg)
     }
   }
   
   private async selectDisk(): Promise<void> {
+    this.diskStepError = ''
     try {
       const docPicker = new filePicker.DocumentViewPicker()
       const result = await docPicker.select({ maxSelectNumber: 1 })
       if (result && result.length > 0) {
         this.importedDiskPath = this.normalizeDocumentPath(result[0])
+        this.announcer.announcePolite(`已选择磁盘文件 ${this.getFileName(this.importedDiskPath)}`)
       }
     } catch (e) {
-      hilog.error(0x0000, 'VMCreateWizard', '选择磁盘失败: %{public}s', (e as Error).message)
+      const msg = (e as Error).message || '无法访问所选磁盘文件'
+      this.diskStepError = `选择磁盘文件失败：${msg}`
+      this.announcer.announceAssertive(this.diskStepError)
+      hilog.error(0x0000, 'VMCreateWizard', '选择磁盘失败: %{public}s', msg)
     }
   }
   
