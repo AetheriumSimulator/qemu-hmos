@@ -542,3 +542,21 @@ test('diagnostic session survives denial/stop but never authorizes a same-name r
   assert.equal(f.controller.snapshot().targetSession, 0);
   assert.equal(f.controller.snapshot().session, 0);
 });
+
+test('redundant setForeground(true) and steady-state synchronize skip duplicate emits', async () => {
+  const f = await enabledFixture();
+  const countAfterEnable = f.snapshots.length;
+  f.controller.setForeground(true);
+  f.controller.setForeground(true);
+  await f.controller.synchronize();
+  await f.controller.synchronize();
+  assert.equal(f.snapshots.length, countAfterEnable,
+    'steady-state setForeground(true) and synchronize() must not emit duplicate snapshots');
+
+  f.data.nativeStatus = 'capturing';
+  await f.controller.synchronize();
+  assert.equal(f.snapshots.length, countAfterEnable + 1);
+  await f.controller.synchronize();
+  assert.equal(f.snapshots.length, countAfterEnable + 1);
+});
+

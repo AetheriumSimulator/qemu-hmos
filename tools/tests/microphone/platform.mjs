@@ -18,6 +18,11 @@ export const state = {
   lockCheck: null,
   permissionCheck: null,
   permissionRequest: null,
+  failBundleInfo: false,
+  bundleInfoCalls: 0,
+  atManagerCreates: 0,
+  storageWrites: 0,
+  storageWriteKeys: [],
   storage: new Map()
 };
 
@@ -28,6 +33,8 @@ export function reset() {
     timers: new Map(), applicationCallbacks: null, eventCallback: null,
     failApplicationSubscribe: false, failScreenSubscribe: false,
     lockCheck: null, permissionCheck: null, permissionRequest: null,
+    failBundleInfo: false, bundleInfoCalls: 0, atManagerCreates: 0,
+    storageWrites: 0, storageWriteKeys: [],
     storage: new Map()
   });
   let timer = 0;
@@ -38,7 +45,11 @@ export function reset() {
   };
   globalThis.clearInterval = id => state.timers.delete(id);
   globalThis.AppStorage = {
-    setOrCreate(key, value) { state.storage.set(key, value); },
+    setOrCreate(key, value) {
+      state.storageWrites++;
+      state.storageWriteKeys.push(key);
+      state.storage.set(key, value);
+    },
     get(key) { return state.storage.get(key); }
   };
 }
@@ -133,7 +144,11 @@ export const screenLock = {
 };
 export const bundleManager = {
   BundleFlag: { GET_BUNDLE_INFO_WITH_APPLICATION: 1 },
-  async getBundleInfoForSelf() { return { appInfo: { accessTokenId: 42 } }; }
+  async getBundleInfoForSelf() {
+    state.bundleInfoCalls++;
+    if (state.failBundleInfo) throw Error('synthetic bundle info failure');
+    return { appInfo: { accessTokenId: 42 } };
+  }
 };
 
 const permissionManager = {
@@ -152,7 +167,10 @@ const permissionManager = {
 };
 export const abilityAccessCtrl = {
   GrantStatus: { PERMISSION_GRANTED: 0 },
-  createAtManager() { return permissionManager; }
+  createAtManager() {
+    state.atManagerCreates++;
+    return permissionManager;
+  }
 };
 export const commonEventManager = {
   Support: {

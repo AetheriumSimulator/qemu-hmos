@@ -6,6 +6,7 @@ import common from '@ohos.app.ability.common'
 import hilog from '@ohos.hilog'
 import { QemuVMManager } from '../managers/QemuVMManager'
 import { MicrophoneManager } from '../managers/MicrophoneManager'
+import { ConsoleLine, ConsoleOutputController } from '../utils/ConsoleOutputBuffer'
 import qemu from 'qemu_hmos'
 
 @Entry({ useSharedStorage: true })
@@ -22,45 +23,61 @@ struct ConsoleWindow {
   @StorageLink('microphoneMessage') microphoneMessage: string = '麦克风已关闭'
   @State microphoneSessionValid: boolean = false
   
-  @State consoleOutput: string[] = []
   @State inputText: string = ''
   @State isConnected: boolean = true
   
   private scrollerRef: Scroller = new Scroller()
   private maxLines: number = 1000
-  private microphoneTimer: number = -1
+  private unsubscribeMicrophoneViewer: (() => void) | null = null
+  private scrollTimer: number = -1
+  private consoleController: ConsoleOutputController = new ConsoleOutputController(
+    this.maxLines,
+    16,
+    (): void => { this.scheduleScrollToBottom() }
+  )
   
   aboutToAppear(): void {
     this.refreshMicrophoneSession()
-    if (this.microphoneTimer === -1) {
-      this.microphoneTimer = setInterval((): void => { this.refreshMicrophoneSession() }, 500)
-    }
+    this.unsubscribeMicrophoneViewer = MicrophoneManager.getInstance().subscribeViewerSession((): void => {
+      this.refreshMicrophoneSession()
+    })
     hilog.info(0x0000, 'ConsoleWindow', '页面加载: vmName=%{public}s vmId=%{public}s', this.vmName, this.vmId)
     
     // 注册控制台输出回调
     this.setupConsoleCallback()
     
     // 添加欢迎信息
-    this.appendOutput(`\x1b[32m╭──────────────────────────────────────╮\x1b[0m`)
-    this.appendOutput(`\x1b[32m│\x1b[0m  QEMU Serial Console - ${this.vmName}`)
-    this.appendOutput(`\x1b[32m│\x1b[0m  Type commands and press Enter to send`)
-    this.appendOutput(`\x1b[32m╰──────────────────────────────────────╯\x1b[0m`)
-    this.appendOutput('')
+    this.consoleController.appendLine(`\x1b[32m╭──────────────────────────────────────╮\x1b[0m`)
+    this.consoleController.appendLine(`\x1b[32m│\x1b[0m  QEMU Serial Console - ${this.vmName}`)
+    this.consoleController.appendLine(`\x1b[32m│\x1b[0m  Type commands and press Enter to send`)
+    this.consoleController.appendLine(`\x1b[32m╰──────────────────────────────────────╯\x1b[0m`)
+    this.consoleController.appendLine('')
+    this.consoleController.flushNow()
   }
 
   aboutToDisappear(): void {
-    if (this.microphoneTimer !== -1) {
-      clearInterval(this.microphoneTimer)
-      this.microphoneTimer = -1
+    this.consoleController.deactivate()
+    if (this.scrollTimer !== -1) {
+      clearTimeout(this.scrollTimer)
+      this.scrollTimer = -1
     }
+    if (this.unsubscribeMicrophoneViewer) {
+      this.unsubscribeMicrophoneViewer()
+      this.unsubscribeMicrophoneViewer = null
+    }
+    void QemuVMManager.getInstance().setConsoleCallback(null)
   }
 
   private refreshMicrophoneSession(): void {
+    let valid = false
     try {
-      this.microphoneSessionValid = this.viewerMicrophoneSession > 0 &&
+      valid = this.viewerMicrophoneSession > 0 &&
         qemu.getMicrophoneSession(this.vmName) === this.viewerMicrophoneSession
     } catch (_) {
-      this.microphoneSessionValid = false
+      valid = false
+    }
+    if (this.microphoneSessionValid !== valid) {
+      this.microphoneSessionValid = valid
     }
   }
 
@@ -99,30 +116,34 @@ struct ConsoleWindow {
   
   private setupConsoleCallback(): void {
     try {
-      QemuVMManager.getInstance().setConsoleCallback((data: string) => {
-        this.appendOutput(data)
+      void QemuVMManager.getInstance().setConsoleCallback((data: string) => {
+        if (!this.consoleController.isActive()) return
+        this.consoleController.appendChunk(data)
       })
     } catch (e) {
       hilog.error(0x0000, 'ConsoleWindow', '设置控制台回调失败: %{public}s', (e as Error).message)
     }
   }
-  
-  private appendOutput(text: string): void {
-    // 按行分割
-    const lines = text.split('\n')
-    for (const line of lines) {
-      this.consoleOutput.push(line)
+
+  private scheduleScrollToBottom(): void {
+    if (!this.consoleController.isActive()) return
+    if (this.scrollTimer !== -1) {
+      clearTimeout(this.scrollTimer)
+      this.scrollTimer = -1
     }
-    
-    // 限制最大行数
-    if (this.consoleOutput.length > this.maxLines) {
-      this.consoleOutput = this.consoleOutput.slice(-this.maxLines)
-    }
-    
-    // 滚动到底部
-    setTimeout(() => {
+    this.scrollTimer = setTimeout((): void => {
+      this.scrollTimer = -1
+      if (!this.consoleController.isActive()) return
       this.scrollerRef.scrollEdge(Edge.Bottom)
-    }, 50)
+    }, 16)
+  }
+
+  private clearConsole(): void {
+    if (this.scrollTimer !== -1) {
+      clearTimeout(this.scrollTimer)
+      this.scrollTimer = -1
+    }
+    this.consoleController.clear()
   }
   
   private sendCommand(): void {
@@ -132,13 +153,13 @@ struct ConsoleWindow {
     this.inputText = ''
     
     // 显示输入的命令
-    this.appendOutput(`\x1b[36m> ${cmd}\x1b[0m`)
+    this.consoleController.appendLine(`\x1b[36m> ${cmd}\x1b[0m`)
     
     // 发送到 QEMU
     try {
       QemuVMManager.getInstance().writeToVmConsole(cmd + '\n')
     } catch (e) {
-      this.appendOutput(`\x1b[31m[错误] 发送失败: ${(e as Error).message}\x1b[0m`)
+      this.consoleController.appendLine(`\x1b[31m[错误] 发送失败: ${(e as Error).message}\x1b[0m`)
     }
   }
   
@@ -176,7 +197,7 @@ struct ConsoleWindow {
         .backgroundColor('rgba(255, 255, 255, 0.1)')
         .margin({ left: 12 })
         .onClick(() => {
-          this.consoleOutput = []
+          this.clearConsole()
         })
         
         // 关闭按钮
@@ -215,24 +236,23 @@ struct ConsoleWindow {
         }
       }.width('100%').padding({ left: 16, right: 16, top: 6, bottom: 6 })
       
-      // 控制台输出区域
-      Scroll(this.scrollerRef) {
-        Column() {
-          ForEach(this.consoleOutput, (line: string, index: number) => {
-            Text(this.parseAnsiColors(line))
+      // 控制台输出区域（虚拟化列表 + 批量刷新）
+      List({ scroller: this.scrollerRef }) {
+        LazyForEach(this.consoleController.dataSource, (item: ConsoleLine) => {
+          ListItem() {
+            Text(item.text)
               .fontSize(13)
               .fontFamily('monospace')
               .fontColor('#00FF00')
               .width('100%')
               .textAlign(TextAlign.Start)
-          })
-        }
-        .width('100%')
-        .alignItems(HorizontalAlign.Start)
-        .padding(12)
+          }
+        }, (item: ConsoleLine) => item.key())
       }
+      .cachedCount(20)
       .layoutWeight(1)
       .width('100%')
+      .padding(12)
       .backgroundColor('#0D0D0D')
       .scrollBar(BarState.Auto)
       
@@ -278,12 +298,6 @@ struct ConsoleWindow {
     .width('100%')
     .height('100%')
     .backgroundColor('#0D0D0D')
-  }
-  
-  // 简单的 ANSI 颜色解析（仅用于显示，实际颜色通过样式控制）
-  private parseAnsiColors(text: string): string {
-    // 移除 ANSI 转义序列，保留纯文本
-    return text.replace(/\x1b\[[0-9;]*m/g, '')
   }
   
   private closeWindow(): void {

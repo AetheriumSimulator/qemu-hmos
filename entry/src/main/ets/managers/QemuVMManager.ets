@@ -41,7 +41,7 @@ interface NativeQemuModule {
   getVmStatus?: (name: string) => string
   getLastError?: () => QemuLastError
   writeToVmConsole?: (data: string) => void
-  setConsoleCallback?: (callback: (data: string) => void) => void
+  setConsoleCallback?: (callback: ((data: string) => void) | null) => void
   // 通过 QMP screendump 获取 VM 截图
   takeScreenshot?: (vmName: string, outputPath: string) => boolean
 }
@@ -796,7 +796,7 @@ export class QemuVMManager {
   /**
    * 设置控制台回调
    */
-  async setConsoleCallback(callback: (data: string) => void): Promise<void> {
+  async setConsoleCallback(callback: ((data: string) => void) | null): Promise<void> {
     try {
       if (!this.workerAvailable) {
         const native = await this.ensureNative()

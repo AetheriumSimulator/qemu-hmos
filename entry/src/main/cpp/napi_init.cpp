@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <string>
 #include <vector>
+#include <deque>
 #include <thread>
 #include <atomic>
 #include <condition_variable>
@@ -538,7 +539,7 @@ enum class VmStartError {
 
 static std::map<std::string, std::thread> g_vmThreads;
 static std::map<std::string, std::shared_ptr<aether::VmLifecycle>> g_vmRunning;
-static std::map<std::string, std::vector<std::string>> g_vmLogBuffers;
+static std::map<std::string, std::deque<std::string>> g_vmLogBuffers;
 static std::map<std::string, std::mutex> g_vmLogMutexes;
 static std::map<std::string, std::string> g_vmStates;
 static std::mutex g_vmMutex;
@@ -2937,22 +2938,61 @@ static void HilogPrint(const std::string& message)
     std::fprintf(stderr, "[QEMU_CORE] %s\n", msg);
 }
 
+static std::mutex g_logFileMutex;
+static std::ofstream g_logFileStream;
+static std::string g_logFilePath;
+
+static void CloseLogFileStream() {
+    std::lock_guard<std::mutex> lock(g_logFileMutex);
+    if (g_logFileStream.is_open()) {
+        g_logFileStream.flush();
+        g_logFileStream.close();
+    }
+    g_logFileStream.clear();
+    g_logFilePath.clear();
+}
+
 static void WriteLog(const std::string& logPath, const std::string& message) {
     try {
-        std::string dirPath = logPath.substr(0, logPath.find_last_of('/'));
-        CreateDirectories(dirPath);
-        
         // 格式化日志消息
         auto now = std::chrono::system_clock::now();
         auto time_t = std::chrono::system_clock::to_time_t(now);
         std::ostringstream oss;
         oss << "[" << std::put_time(std::localtime(&time_t), "%Y-%m-%d %H:%M:%S") << "] " << message;
         std::string formattedMessage = oss.str();
-        
-        // 写入文件
-        std::ofstream log(logPath, std::ios::app);
-        if (log) {
-            log << formattedMessage << std::endl;
+
+        // 写入文件（复用已打开的流，仅在首次打开失败时尝试创建父目录）
+        if (!logPath.empty()) {
+            std::lock_guard<std::mutex> fileLock(g_logFileMutex);
+            if (!g_logFileStream.is_open() || g_logFilePath != logPath) {
+                if (g_logFileStream.is_open()) {
+                    g_logFileStream.flush();
+                    g_logFileStream.close();
+                }
+                g_logFileStream.clear();
+                g_logFilePath.clear();
+                g_logFileStream.open(logPath, std::ios::app);
+                if (!g_logFileStream.is_open()) {
+                    const size_t slashPos = logPath.find_last_of('/');
+                    if (slashPos != std::string::npos && slashPos > 0) {
+                        CreateDirectories(logPath.substr(0, slashPos));
+                        g_logFileStream.clear();
+                        g_logFileStream.open(logPath, std::ios::app);
+                    }
+                }
+                if (g_logFileStream.is_open()) {
+                    g_logFilePath = logPath;
+                }
+            }
+            if (g_logFileStream.is_open()) {
+                g_logFileStream << formattedMessage << '\n';
+                g_logFileStream.flush();
+                if (!g_logFileStream.good()) {
+                    g_logFileStream.close();
+                    g_logFileStream.clear();
+                    g_logFilePath.clear();
+                }
+            }
         }
 
         // 添加到内存缓冲区用于实时回传
@@ -2960,17 +3000,18 @@ static void WriteLog(const std::string& logPath, const std::string& message) {
             std::lock_guard<std::mutex> lock(g_vmLogMutexes[g_current_vm_name]);
             auto& buffer = g_vmLogBuffers[g_current_vm_name];
             buffer.push_back(formattedMessage);
-            
-            // 限制缓冲区大小
-            if (buffer.size() > MAX_LOG_BUFFER_SIZE) {
-                buffer.erase(buffer.begin(), buffer.begin() + (buffer.size() - MAX_LOG_BUFFER_SIZE));
+
+            // 限制缓冲区大小（deque O(1) 弹出队首）
+            while (buffer.size() > MAX_LOG_BUFFER_SIZE) {
+                buffer.pop_front();
             }
         }
 
         // 输出到系统日志，便于 on-device 调试
         HilogPrint(formattedMessage);
     } catch (...) {
-        // 忽略日志写入错误
+        // 忽略日志写入错误，重置缓存流避免后续写入异常句柄
+        CloseLogFileStream();
     }
 }
 
@@ -3788,6 +3829,7 @@ static napi_value StartVm(napi_env env, napi_callback_info info) {
         int exitCode = QemuCoreMainOrStub(static_cast<int>(cargs.size()), cargs.data(), vmName, microphoneSession, run);
         g_microphone.End(microphoneSession);
         WriteLog(config.logPath, "VM exited with code: " + std::to_string(exitCode));
+        CloseLogFileStream();
 
         // 退出后释放捕获器，恢复文件描述符并释放 JS 回调
         g_logCapture.reset();
@@ -4001,6 +4043,7 @@ static bool RequestVmStop(const std::string& vmName, const std::string& logPath)
             // a stopped state when QMP is absent or another stop is requested.
             run->ReleaseStopOwner();
             WriteLog(logPath, "[STOP] Owned runner joined");
+            CloseLogFileStream();
         }).detach();
     } catch (const std::exception& error) {
         const std::string reason = std::string("Could not create VM stop monitor: ") + error.what();
@@ -4008,6 +4051,7 @@ static bool RequestVmStop(const std::string& vmName, const std::string& logPath)
         run->ReleaseStopOwner();
         SetLastError(VmStartError::LOOP_CRASHED, "stop_monitor", reason, vmName, logPath);
         WriteLog(logPath, "[STOP] " + reason);
+        CloseLogFileStream();
         return false;
     }
     return true; // Accepted asynchronous request, not completed shutdown.
@@ -5686,23 +5730,35 @@ static napi_value SetConsoleCallback(napi_env env, napi_callback_info info) {
     size_t argc = 1;
     napi_value args[1];
     napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
-    
-    if (argc < 1) return nullptr;
-    
-    napi_value resourceName;
-    napi_create_string_utf8(env, "ConsoleCallback", NAPI_AUTO_LENGTH, &resourceName);
-    
+
     // 如果已有回调，先释放
     if (g_consoleCallback) {
         // 停掉串口桥接（避免旧回调继续收数据）
         SerialStop();
         napi_release_threadsafe_function(g_consoleCallback, napi_tsfn_abort);
+        g_consoleCallback = nullptr;
     }
-    
+
+    if (argc < 1) {
+        return nullptr;
+    }
+
+    napi_valuetype argType = napi_undefined;
+    if (napi_typeof(env, args[0], &argType) != napi_ok ||
+        argType == napi_null || argType == napi_undefined) {
+        return nullptr;
+    }
+    if (argType != napi_function) {
+        return nullptr;
+    }
+
+    napi_value resourceName;
+    napi_create_string_utf8(env, "ConsoleCallback", NAPI_AUTO_LENGTH, &resourceName);
+
     napi_create_threadsafe_function(env, args[0], nullptr, resourceName, 0, 1, nullptr, nullptr, nullptr, ConsoleJsCallback, &g_consoleCallback);
     // 启动串口桥接：自动连接 tcp:127.0.0.1:4321 并把数据推到 JS
     SerialStart();
-    
+
     return nullptr;
 }
 

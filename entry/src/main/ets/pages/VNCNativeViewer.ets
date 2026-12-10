@@ -48,7 +48,7 @@ struct VNCNativeViewer {
   private renderInFlight: boolean = false
   private buttonMask: number = 0  // VNC button mask (1=left,2=middle,4=right,8=wheel up,16=wheel down)
   private lastInputLogTs: number = 0
-  private microphoneTimer: number = -1
+  private unsubscribeMicrophoneViewer: (() => void) | null = null
 
   private inputApi(): QemuVncInputApi {
     return qemu as QemuVncInputApi
@@ -56,9 +56,9 @@ struct VNCNativeViewer {
 
   aboutToAppear() {
     this.refreshMicrophoneSession()
-    if (this.microphoneTimer === -1) {
-      this.microphoneTimer = setInterval((): void => { this.refreshMicrophoneSession() }, 500)
-    }
+    this.unsubscribeMicrophoneViewer = MicrophoneManager.getInstance().subscribeViewerSession((): void => {
+      this.refreshMicrophoneSession()
+    })
 
     hilog.info(0x0000, 'VNC_NATIVE', `初始化原生VNC: VM=${this.vmName}, ${this.vncHost}:${this.vncPort}`)
 
@@ -67,20 +67,24 @@ struct VNCNativeViewer {
   }
 
   aboutToDisappear() {
-    if (this.microphoneTimer !== -1) {
-      clearInterval(this.microphoneTimer)
-      this.microphoneTimer = -1
+    if (this.unsubscribeMicrophoneViewer) {
+      this.unsubscribeMicrophoneViewer()
+      this.unsubscribeMicrophoneViewer = null
     }
     this.stopRendering()
     this.disconnectNative()
   }
 
   private refreshMicrophoneSession(): void {
+    let valid = false
     try {
-      this.microphoneSessionValid = this.viewerMicrophoneSession > 0 &&
+      valid = this.viewerMicrophoneSession > 0 &&
         qemu.getMicrophoneSession(this.vmName) === this.viewerMicrophoneSession
     } catch (_) {
-      this.microphoneSessionValid = false
+      valid = false
+    }
+    if (this.microphoneSessionValid !== valid) {
+      this.microphoneSessionValid = valid
     }
   }
 

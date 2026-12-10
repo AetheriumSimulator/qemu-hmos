@@ -53,10 +53,11 @@ export class MicrophoneConsent {
   }
 
   setForeground(foreground: boolean): void {
+    const changed = this.foreground !== foreground
     this.foreground = foreground
     if (!foreground) {
       this.disable('麦克风已关闭；返回应用后请重新启用')
-    } else {
+    } else if (changed) {
       // Foregrounding never requests permission or restores old consent.
       this.emit()
     }
@@ -186,11 +187,15 @@ export class MicrophoneConsent {
 
   private applyNativeStatus(status: string): void {
     if (status === 'armed' || status === 'capturing') {
-      this.state.enabled = true
-      this.state.status = status
-      this.state.message = status === 'capturing'
+      const message = status === 'capturing'
         ? '虚拟机正在使用麦克风'
         : '麦克风已允许，等待虚拟机请求录音'
+      if (this.state.enabled && this.state.status === status && this.state.message === message) {
+        return
+      }
+      this.state.enabled = true
+      this.state.status = status
+      this.state.message = message
       this.emit()
     } else if (status === 'blocked') {
       this.fail('blocked', '麦克风权限已撤销或采集被系统阻止；播放不受影响，请重新授权')

@@ -17,8 +17,9 @@ class MicrophoneConsentTests(unittest.TestCase):
         node = shutil.which("node")
         self.assertIsNotNone(node, "Node 24 is required for microphone state tests")
         version = subprocess.check_output([node, "--version"], text=True).strip()
-        self.assertGreaterEqual(int(version.lstrip("v").split(".")[0]), 24,
-                                "Use Node 24 to execute the actual ArkTS controller")
+        parts = tuple(int(part) for part in version.lstrip("v").split(".")[:2])
+        self.assertGreaterEqual(parts, (22, 18),
+                                "Use Node 22.18+ or Node 24+ to execute the actual ArkTS controller")
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             for controller in ("MicrophoneConsent", "MicrophoneWindows"):

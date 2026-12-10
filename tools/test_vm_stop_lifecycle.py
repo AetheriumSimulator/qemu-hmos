@@ -116,6 +116,7 @@ enum class VmStartError { LOOP_CRASHED };
 static void SetLastError(VmStartError,const std::string&,const std::string&,const std::string&,const std::string&) {}
 static void UpdateVMStatus(const std::string& name,const std::string& state) { g_vmStates[name]=state; }
 static void WriteLog(const std::string&,const std::string&) {}
+static void CloseLogFileStream() {}
 static void HilogPrint(const std::string&) {}
 static void qemu_system_shutdown_request(int) {}
 static std::string QueryVmStatusViaQmp(const std::string&) { return "stopped"; }

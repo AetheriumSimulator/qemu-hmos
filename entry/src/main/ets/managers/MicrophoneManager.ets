@@ -45,13 +45,19 @@ export class MicrophoneManager implements MicrophoneConsentPort {
   private preflightOwner: number = 0
   private launchHandoff: number = 0
   private timer: number = -1
+  private timerMode: 'none' | 'active' | 'viewer' = 'none'
   private reconciling: boolean = false
+  private cachedAccessTokenId: number | null = null
+  private atManager: abilityAccessCtrl.AtManager | null = null
+  private lastPublished: MicrophoneConsentState | null = null
+  private viewerListeners: Set<() => void> = new Set()
   private applicationEvents: ApplicationStateChangeCallback = {
     onApplicationForeground: (): void => {
       this.appForeground = true
       this.windows.applicationForeground(true)
       this.updateTimer()
       this.reconcile()
+      this.notifyViewerListeners()
     },
     onApplicationBackground: (): void => {
       this.appForeground = false
@@ -67,16 +73,52 @@ export class MicrophoneManager implements MicrophoneConsentPort {
       return ability !== undefined && ability.win !== null && ability.win.isWindowShowing()
     }, (vmName: string): number => this.native.getMicrophoneSession(vmName))
     this.consent = new MicrophoneConsent(this, (state: MicrophoneConsentState): void => {
-      AppStorage.setOrCreate<string>('microphoneVm', state.vmName)
-      AppStorage.setOrCreate<number>('microphoneSession', state.targetSession)
-      AppStorage.setOrCreate<boolean>('microphoneEnabled', state.enabled)
-      AppStorage.setOrCreate<boolean>('microphoneBusy', state.busy)
-      AppStorage.setOrCreate<string>('microphoneStatus', state.status)
-      AppStorage.setOrCreate<string>('microphoneMessage', state.message)
-      if (!state.enabled && !state.busy && state.status !== 'suspended') {
-        this.windows.cancelHandoff()
-      }
+      this.publishState(state)
     })
+  }
+
+  private publishState(state: MicrophoneConsentState): void {
+    const prev = this.lastPublished
+    if (!prev || prev.vmName !== state.vmName) {
+      AppStorage.setOrCreate<string>('microphoneVm', state.vmName)
+    }
+    if (!prev || prev.targetSession !== state.targetSession) {
+      AppStorage.setOrCreate<number>('microphoneSession', state.targetSession)
+    }
+    if (!prev || prev.enabled !== state.enabled) {
+      AppStorage.setOrCreate<boolean>('microphoneEnabled', state.enabled)
+    }
+    if (!prev || prev.busy !== state.busy) {
+      AppStorage.setOrCreate<boolean>('microphoneBusy', state.busy)
+    }
+    if (!prev || prev.status !== state.status) {
+      AppStorage.setOrCreate<string>('microphoneStatus', state.status)
+    }
+    if (!prev || prev.message !== state.message) {
+      AppStorage.setOrCreate<string>('microphoneMessage', state.message)
+    }
+    this.lastPublished = state
+    if (!state.enabled && !state.busy && state.status !== 'suspended') {
+      this.windows.cancelHandoff()
+    }
+    this.updateTimer()
+  }
+
+  subscribeViewerSession(listener: () => void): () => void {
+    this.viewerListeners.add(listener)
+    this.updateTimer()
+    return (): void => {
+      this.viewerListeners.delete(listener)
+      this.updateTimer()
+    }
+  }
+
+  private notifyViewerListeners(): void {
+    for (const listener of this.viewerListeners) {
+      try {
+        listener()
+      } catch (_) {}
+    }
   }
 
   static getInstance(): MicrophoneManager {
@@ -141,12 +183,14 @@ export class MicrophoneManager implements MicrophoneConsentPort {
         this.windows.shown(id, true)
       }
       this.reconcile()
+      this.notifyViewerListeners()
     }
     ability.onVisibility = (visible: boolean): void => {
       if (this.abilities.get(id) !== ability) return
       this.windows.visibility(id, visible)
       if (!visible) this.ownerHidden(id)
       this.reconcile()
+      this.notifyViewerListeners()
     }
     try {
       win.on('windowEvent', ability.onEvent)
@@ -168,12 +212,14 @@ export class MicrophoneManager implements MicrophoneConsentPort {
     this.windows.pageVisibility(id, visible)
     if (!visible) this.ownerHidden(id)
     this.reconcile()
+    this.notifyViewerListeners()
   }
 
   foreground(id: number, foreground: boolean): void {
     this.windows.foreground(id, foreground)
     if (!foreground) this.ownerHidden(id)
     this.reconcile()
+    this.notifyViewerListeners()
   }
 
   removeAbility(id: number): void {
@@ -189,6 +235,7 @@ export class MicrophoneManager implements MicrophoneConsentPort {
     if (this.windows.remove(id)) this.hardClose('窗口交接已取消，麦克风已关闭')
     this.reconcile()
     this.updateTimer()
+    this.notifyViewerListeners()
   }
 
   windowFailed(id: number): void {
@@ -213,6 +260,7 @@ export class MicrophoneManager implements MicrophoneConsentPort {
     this.windows.cancelHandoff()
     this.consent.setForeground(false)
     this.consent.disable(message)
+    this.updateTimer()
   }
 
   private ownerHidden(id: number): void {
@@ -260,18 +308,29 @@ export class MicrophoneManager implements MicrophoneConsentPort {
       }
     } finally {
       this.reconciling = false
+      this.updateTimer()
     }
   }
 
   private updateTimer(): void {
+    const needsActive = this.appForeground && this.abilities.size > 0 && this.consent.snapshot().session > 0
+    const needsViewer = this.appForeground && this.viewerListeners.size > 0
+    const desired: 'none' | 'active' | 'viewer' = needsActive ? 'active' : (needsViewer ? 'viewer' : 'none')
+    if (desired === this.timerMode) return
     if (this.timer !== -1) clearInterval(this.timer)
     this.timer = -1
-    if (this.appForeground && this.abilities.size > 0) {
+    this.timerMode = desired
+    if (desired === 'active') {
       // Revocation/status reconciliation, never a visibility grace period.
       this.timer = setInterval((): void => {
         this.reconcile()
         void this.consent.synchronize()
+        this.notifyViewerListeners()
       }, 500)
+    } else if (desired === 'viewer') {
+      this.timer = setInterval((): void => {
+        this.notifyViewerListeners()
+      }, 2000)
     }
   }
 
@@ -325,6 +384,8 @@ export class MicrophoneManager implements MicrophoneConsentPort {
       await this.consent.enable(vmName, useSettings)
     } catch (_) {
       if (epoch === this.epoch) this.hardClose('无法确认窗口或锁屏状态，麦克风保持关闭')
+    } finally {
+      this.updateTimer()
     }
   }
 
@@ -334,10 +395,19 @@ export class MicrophoneManager implements MicrophoneConsentPort {
     this.launchHandoff = 0
     this.windows.cancelHandoff()
     this.consent.disable()
+    this.updateTimer()
   }
 
   vmStopped(vmName: string): void {
     if (this.consent.snapshot().vmName === vmName) this.disable()
+    this.notifyViewerListeners()
+  }
+
+  private getAtManager(): abilityAccessCtrl.AtManager {
+    if (!this.atManager) {
+      this.atManager = abilityAccessCtrl.createAtManager()
+    }
+    return this.atManager
   }
 
   async checkPermission(): Promise<boolean> {
@@ -345,10 +415,13 @@ export class MicrophoneManager implements MicrophoneConsentPort {
     const locked = await screenLock.isScreenLocked()
     if (epoch !== this.epoch || locked || this.screenBlocked || !this.activeScreen() ||
       !this.guardsReady || !this.appForeground) throw new Error('窗口或锁屏状态已变化')
-    const info = await bundleManager.getBundleInfoForSelf(
-      bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION)
-    const result = await abilityAccessCtrl.createAtManager().checkAccessToken(
-      info.appInfo.accessTokenId, 'ohos.permission.MICROPHONE')
+    if (this.cachedAccessTokenId === null) {
+      const info = await bundleManager.getBundleInfoForSelf(
+        bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION)
+      this.cachedAccessTokenId = info.appInfo.accessTokenId
+    }
+    const result = await this.getAtManager().checkAccessToken(
+      this.cachedAccessTokenId, 'ohos.permission.MICROPHONE')
     return result === abilityAccessCtrl.GrantStatus.PERMISSION_GRANTED
   }
 
@@ -358,7 +431,7 @@ export class MicrophoneManager implements MicrophoneConsentPort {
     if (!ability || !this.windows.visible(this.requestOwner, state.vmName, state.session)) {
       throw new Error('麦克风授权窗口不可用')
     }
-    const manager = abilityAccessCtrl.createAtManager()
+    const manager = this.getAtManager()
     if (useSettings) {
       await manager.requestPermissionOnSetting(ability.context, ['ohos.permission.MICROPHONE'])
     } else {

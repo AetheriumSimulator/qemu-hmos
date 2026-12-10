@@ -390,3 +390,97 @@ test('inactive screen snapshot closes capture without a delivered screen event',
   assert.equal(enables().length, 1);
   assert.equal(state.storage.get('microphoneEnabled'), false);
 });
+
+test('idle foreground runs zero timers and enabling/disabling gates the 500ms timer', async () => {
+  const f = await fixture({ enabled: false });
+  assert.equal(state.timers.size, 0, 'idle foreground with no viewers must run zero timers');
+
+  await f.manager.enable('vm', false, f.mainContext);
+  assert.equal(state.timers.size, 1, 'active microphone session must start reconciliation timer');
+
+  f.manager.disable();
+  assert.equal(state.timers.size, 0, 'disabling microphone must clear timer immediately');
+
+  await f.manager.enable('vm', false, f.mainContext);
+  assert.equal(state.timers.size, 1);
+  f.manager.vmStopped('vm');
+  assert.equal(state.timers.size, 0, 'stopping VM must clear timer immediately');
+
+  await f.manager.enable('vm', false, f.mainContext);
+  assert.equal(state.timers.size, 1);
+  state.granted = false;
+  await tick();
+  assert.equal(state.storage.get('microphoneStatus'), 'blocked');
+  assert.equal(state.timers.size, 0, 'fail-closed revocation must clear timer immediately');
+});
+
+test('steady-state active ticks cache accessTokenId and AtManager and emit zero AppStorage writes', async () => {
+  const f = await fixture({ enabled: true });
+  assert.equal(state.bundleInfoCalls, 1);
+  assert.equal(state.atManagerCreates, 1);
+  assert.equal(state.timers.size, 1);
+
+  const writesBeforeSteadyState = state.storageWrites;
+  for (let i = 0; i < 10; i++) {
+    await tick();
+  }
+  assert.equal(state.bundleInfoCalls, 1, 'accessTokenId must be cached across steady-state ticks');
+  assert.equal(state.atManagerCreates, 1, 'AtManager instance must be reused across steady-state ticks');
+  assert.equal(state.storageWrites, writesBeforeSteadyState,
+    'steady-state active ticks must perform zero AppStorage.setOrCreate writes');
+
+  // Verify real state change still writes only changed keys.
+  state.nativeStatus = 'capturing';
+  await tick();
+  assert.equal(state.storage.get('microphoneStatus'), 'capturing');
+  assert.ok(state.storageWrites > writesBeforeSteadyState);
+});
+
+test('failed bundle info lookup is never cached and retries on subsequent enable', async () => {
+  const f = await fixture({ enabled: false });
+  state.failBundleInfo = true;
+  await f.manager.enable('vm', false, f.mainContext);
+  assert.equal(state.bundleInfoCalls, 1);
+  assert.equal(state.storage.get('microphoneEnabled'), false);
+  assert.equal(state.timers.size, 0);
+
+  state.failBundleInfo = false;
+  await f.manager.enable('vm', false, f.mainContext);
+  assert.equal(state.bundleInfoCalls, 2);
+  assert.equal(state.storage.get('microphoneEnabled'), true);
+});
+
+test('multiple viewer windows share at most one session timer and invalidate on vmStopped/restart', async () => {
+  const f = await fixture({ enabled: false });
+  assert.equal(state.timers.size, 0);
+
+  let viewer1Valid = true;
+  let viewer2Valid = true;
+  let viewer3Valid = true;
+  const checkSession = (expected) => state.sessions.get('vm') === expected;
+
+  const unsub1 = f.manager.subscribeViewerSession(() => { viewer1Valid = checkSession(1); });
+  const unsub2 = f.manager.subscribeViewerSession(() => { viewer2Valid = checkSession(1); });
+  const unsub3 = f.manager.subscribeViewerSession(() => { viewer3Valid = checkSession(1); });
+
+  assert.equal(state.timers.size, 1, 'N open viewers must share at most one timer');
+
+  // Active microphone session piggybacks viewer notifications onto the single active timer.
+  await f.manager.enable('vm', false, f.mainContext);
+  assert.equal(state.timers.size, 1, 'active session + N viewers must still use one shared timer');
+
+  // VM stops and restarts with a new session ID.
+  state.sessions.set('vm', 2);
+  f.manager.vmStopped('vm');
+  assert.equal(viewer1Valid, false);
+  assert.equal(viewer2Valid, false);
+  assert.equal(viewer3Valid, false);
+  assert.equal(state.timers.size, 1, 'viewers remain open so shared low-frequency timer stays at 1');
+
+  unsub1();
+  unsub2();
+  assert.equal(state.timers.size, 1);
+  unsub3();
+  assert.equal(state.timers.size, 0, 'closing all viewers while idle must clear shared timer');
+});
+
