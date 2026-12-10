@@ -39,8 +39,11 @@ export interface QemuAPI {
   vncConnect?: (id: number, host: string, port: number) => boolean;
   vncDisconnect?: (id: number) => void;
   vncGetFrame?: (id: number) => VncFrame | null;
+  vncGetInfo?: (id: number) => VncInfo;
   vncSendPointer?: (id: number, x: number, y: number, buttonMask: number) => boolean;
   vncSendKey?: (id: number, keysym: number, down: boolean) => boolean;
+  vncSetSurface?: (id: number, surfaceId: string, width: number, height: number) => boolean;
+  vncClearSurface?: (id: number) => boolean;
 }
 
 export interface QemuLastError {
@@ -49,6 +52,13 @@ export interface QemuLastError {
   stage: string;
   message: string;
   vmName: string;
+}
+
+// VNC session info for XComponent direct rendering
+export interface VncInfo {
+  width: number;
+  height: number;
+  connected: boolean;
 }
 
 // VNC frame shape for native client

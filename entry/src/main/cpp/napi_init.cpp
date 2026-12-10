@@ -1,6 +1,7 @@
 #include "ohaudio_args.h"
 #include "microphone_session.h"
 #include "vm_lifecycle.h"
+#include "vnc_dirty_rect.h"
 #include <exception>
 #include <memory>
 #include "napi_compat.h"
@@ -4653,6 +4654,8 @@ struct VncSession {
     int fb_w = 0;
     int fb_h = 0;
     std::vector<uint8_t> fb_bgra;
+    aether::vnc::DirtyRect pending_dirty;
+    uint64_t fb_reset_gen = 0;
     std::atomic<bool> frame_dirty{false};
 #endif
     std::thread worker;
@@ -4682,6 +4685,9 @@ static void VncRenderWorker(VncSession* s)
     uint64_t curSurfaceId = 0;
     int curW = 0;
     int curH = 0;
+    aether::vnc::StagingBuffer staging;
+    aether::vnc::BufferQueueDamageTracker damageTracker;
+    aether::vnc::DirtyRect unflushedDamage;
 
     s->render_running.store(true);
 
@@ -4693,6 +4699,8 @@ static void VncRenderWorker(VncSession* s)
             curW = 0;
             curH = 0;
         }
+        damageTracker.Reset();
+        unflushedDamage = {};
     };
 
     while (s->render_running.load()) {
@@ -4739,6 +4747,14 @@ static void VncRenderWorker(VncSession* s)
                     curH = targetH;
                     HilogPrint("VNC: RenderWorker bound surfaceId=" + std::to_string(curSurfaceId) +
                         " size=" + std::to_string(curW) + "x" + std::to_string(curH));
+                    // If a frame already arrived before surface binding, schedule a full paint.
+                    {
+                        std::lock_guard<std::mutex> lk(s->frame_mtx);
+                        if (s->fb_w > 0 && s->fb_h > 0 && !s->fb_bgra.empty()) {
+                            s->pending_dirty = aether::vnc::FullFrameRect(s->fb_w, s->fb_h);
+                            s->frame_dirty.store(true);
+                        }
+                    }
                 } else {
                     HilogPrint("VNC: RenderWorker failed to create window from surfaceId=" + std::to_string(targetId));
                 }
@@ -4753,23 +4769,37 @@ static void VncRenderWorker(VncSession* s)
         }
 
         if (s->frame_dirty.exchange(false)) {
-            int w = 0;
-            int h = 0;
-            std::vector<uint8_t> bgra;
+            aether::vnc::StagingBuffer::SyncResult sync{};
             {
                 std::lock_guard<std::mutex> lk(s->frame_mtx);
-                w = s->fb_w;
-                h = s->fb_h;
-                bgra = s->fb_bgra;
+                sync = staging.SyncFrom(
+                    s->fb_bgra.data(),
+                    s->fb_bgra.size(),
+                    s->fb_w,
+                    s->fb_h,
+                    s->fb_reset_gen,
+                    s->pending_dirty);
+                s->pending_dirty = {};
             }
-            if (w <= 0 || h <= 0 || bgra.empty()) continue;
+            if (!sync.hasData || staging.Empty()) continue;
+
+            const int w = staging.Width();
+            const int h = staging.Height();
+            if (w <= 0 || h <= 0) continue;
 
             if (curW != w || curH != h) {
                 (void)OH_NativeWindow_NativeWindowHandleOpt(window, SET_BUFFER_GEOMETRY, w, h);
                 (void)OH_NativeWindow_NativeWindowHandleOpt(window, SET_FORMAT, (int)NATIVEBUFFER_PIXEL_FMT_BGRA_8888);
                 curW = w;
                 curH = h;
+                damageTracker.Reset();
+                unflushedDamage = {};
+            } else if (sync.fullFrame) {
+                damageTracker.Reset();
             }
+
+            damageTracker.RecordFrame(sync.dirty);
+            aether::vnc::MergeDirtyRect(unflushedDamage, sync.dirty);
 
             OHNativeWindowBuffer* wndBuf = nullptr;
             int fenceFd = -1;
@@ -4816,26 +4846,37 @@ static void VncRenderWorker(VncSession* s)
                 continue;
             }
 
-            const uint8_t* src = bgra.data();
-            uint8_t* dst = reinterpret_cast<uint8_t*>(virAddr);
             const int copyW = std::min(w, dstW);
             const int copyH = std::min(h, dstH);
-            const size_t srcRow = (size_t)copyW * 4;
+            const size_t srcRow = (size_t)w * 4;
+            const size_t minDstRow = (size_t)copyW * 4;
             const size_t dstRow = (size_t)rowStride;
-            if (dstRow < srcRow) {
+            if (dstRow < minDstRow) {
                 // stride 不合理，避免越界写导致系统层崩溃
                 (void)OH_NativeBuffer_Unmap(nb);
                 (void)OH_NativeWindow_NativeWindowAbortBuffer(window, wndBuf);
                 HilogPrint("VNC: RenderWorker invalid stride=" + std::to_string(dstRow) +
-                    " < srcRow=" + std::to_string(srcRow) + ", abort buffer");
+                    " < minDstRow=" + std::to_string(minDstRow) + ", abort buffer");
                 continue;
             }
-            for (int yy = 0; yy < copyH; yy++) {
-                std::memcpy(dst + (size_t)yy * dstRow, src + (size_t)yy * (size_t)w * 4, srcRow);
+
+            const uintptr_t bufferKey = reinterpret_cast<uintptr_t>(wndBuf);
+            const aether::vnc::DirtyRect blitRect = damageTracker.ComputeBlitRect(bufferKey, copyW, copyH);
+            const aether::vnc::DirtyRect damageRect = aether::vnc::ClampRect(unflushedDamage, copyW, copyH);
+            if (!blitRect.valid || !damageRect.valid) {
+                (void)OH_NativeBuffer_Unmap(nb);
+                (void)OH_NativeWindow_NativeWindowAbortBuffer(window, wndBuf);
+                continue;
             }
+
+            uint8_t* dst = reinterpret_cast<uint8_t*>(virAddr);
+            (void)aether::vnc::CopyBgraRect(
+                dst, copyW, copyH, dstRow,
+                staging.Data(), w, h, srcRow,
+                blitRect);
             (void)OH_NativeBuffer_Unmap(nb);
 
-            Region::Rect rect{ 0, 0, (uint32_t)copyW, (uint32_t)copyH };
+            Region::Rect rect{ damageRect.x, damageRect.y, (uint32_t)damageRect.w, (uint32_t)damageRect.h };
             Region region{ &rect, 1 };
             const int flushRc = OH_NativeWindow_NativeWindowFlushBuffer(window, wndBuf, -1, region);
             if (flushRc != 0) {
@@ -4843,6 +4884,8 @@ static void VncRenderWorker(VncSession* s)
                 cleanupWindow();
                 continue;
             }
+            damageTracker.MarkBufferPresented(bufferKey, copyW, copyH);
+            unflushedDamage = {};
             // 注意：FromNativeWindowBuffer() 并未声明需要 Unreference。为避免破坏 BufferQueue 引用计数，这里不做 Unreference。
         }
     }
@@ -4895,58 +4938,91 @@ static rfbBool VncMallocFB(rfbClient* cl)
     // 通过 clientData 直接拿到 session（避免全局 map 扫描 & 线程竞争）
     VncSession* s = reinterpret_cast<VncSession*>(rfbClientGetClientData(cl, &g_vnc_clientdata_tag));
     if (s) {
-        std::lock_guard<std::mutex> lk(s->mtx);
-        s->width = w;
-        s->height = h;
-        s->frame.resize(bytes);
+        {
+            std::lock_guard<std::mutex> lk(s->mtx);
+            s->width = w;
+            s->height = h;
+            s->frame.resize(bytes);
+        }
+#if defined(__OHOS__)
+        {
+            std::lock_guard<std::mutex> lk2(s->frame_mtx);
+            s->fb_w = w;
+            s->fb_h = h;
+            s->fb_bgra.assign(bytes, 0);
+            s->pending_dirty = aether::vnc::FullFrameRect(w, h);
+            s->fb_reset_gen++;
+        }
+#endif
     }
     return true;
 }
 
 static void VncGotUpdate(rfbClient* cl, int x, int y, int w, int h)
 {
-    (void)x; (void)y; (void)w; (void)h; // unused parameters
     if (!cl || !cl->frameBuffer) return;
     VncSession* s = reinterpret_cast<VncSession*>(rfbClientGetClientData(cl, &g_vnc_clientdata_tag));
     if (!s) return;
-            // 把 BGRA 帧投递给 render 线程（NativeWindow 的 create/flush 必须在同一线程内完成）
+    const int ww = cl->width;
+    const int hh = cl->height;
+    if (ww > 0 && hh > 0) {
+        // 把 BGRA 帧投递给 render 线程（NativeWindow 的 create/flush 必须在同一线程内完成）
 #if defined(__OHOS__)
-            {
-                std::lock_guard<std::mutex> lk2(s->frame_mtx);
-                const int ww = cl->width;
-                const int hh = cl->height;
-                const size_t bytes = (size_t)ww * (size_t)hh * 4;
+        bool updated = false;
+        {
+            std::lock_guard<std::mutex> lk2(s->frame_mtx);
+            const size_t bytes = (size_t)ww * (size_t)hh * 4;
+            if (s->fb_w != ww || s->fb_h != hh || s->fb_bgra.size() != bytes) {
                 s->fb_w = ww;
                 s->fb_h = hh;
                 s->fb_bgra.resize(bytes);
                 std::memcpy(s->fb_bgra.data(), cl->frameBuffer, bytes);
+                s->pending_dirty = aether::vnc::FullFrameRect(ww, hh);
+                s->fb_reset_gen++;
                 s->frame_dirty.store(true);
-            }
-            s->render_cv.notify_one();
-#else
-            std::lock_guard<std::mutex> lk(s->mtx);
-            if (s->width != cl->width || s->height != cl->height) {
-                s->width = cl->width; s->height = cl->height; s->frame.resize((size_t)s->width * s->height * 4);
-            }
-            const int ww = cl->width;
-            const int hh = cl->height;
-            const size_t bytes = (size_t)ww * (size_t)hh * 4;
-            if (s->frame.size() >= bytes) {
-                const uint8_t* src = reinterpret_cast<const uint8_t*>(cl->frameBuffer);
-                uint8_t* dst = s->frame.data();
-                for (size_t i = 0; i < bytes; i += 4) {
-                    dst[i + 0] = src[i + 2];
-                    dst[i + 1] = src[i + 1];
-                    dst[i + 2] = src[i + 0];
-                    dst[i + 3] = 255;
+                updated = true;
+            } else {
+                const aether::vnc::DirtyRect clamped = aether::vnc::ClampRect(x, y, w, h, ww, hh);
+                if (clamped.valid) {
+                    const size_t stride = (size_t)ww * 4;
+                    (void)aether::vnc::CopyBgraRect(
+                        s->fb_bgra.data(), ww, hh, stride,
+                        reinterpret_cast<const uint8_t*>(cl->frameBuffer), ww, hh, stride,
+                        clamped);
+                    aether::vnc::MergeDirtyRect(s->pending_dirty, clamped);
+                    s->frame_dirty.store(true);
+                    updated = true;
                 }
-                s->seq++;
-                s->dirty = true;
             }
+        }
+        if (updated) {
+            s->render_cv.notify_one();
+        }
+#else
+        std::lock_guard<std::mutex> lk(s->mtx);
+        const size_t bytes = (size_t)ww * (size_t)hh * 4;
+        const bool resized = (s->width != ww || s->height != hh || s->frame.size() < bytes);
+        if (resized) {
+            s->width = ww;
+            s->height = hh;
+            s->frame.resize(bytes);
+        }
+        const aether::vnc::DirtyRect rect = resized
+            ? aether::vnc::FullFrameRect(ww, hh)
+            : aether::vnc::ClampRect(x, y, w, h, ww, hh);
+        if (rect.valid && s->frame.size() >= bytes) {
+            (void)aether::vnc::CopyBgraToRgbaRect(
+                s->frame.data(), ww, hh,
+                reinterpret_cast<const uint8_t*>(cl->frameBuffer),
+                rect);
+            s->seq++;
+            s->dirty = true;
+        }
 #endif
-            // 关键：继续请求下一帧（增量更新）。否则很多 VNC 服务端不会主动推送后续帧，
-            // Viewer 会一直停在 "Display Output Is Not Active"。
-            SendFramebufferUpdateRequest(cl, 0, 0, cl->width, cl->height, TRUE);
+    }
+    // 关键：继续请求下一帧（增量更新）。否则很多 VNC 服务端不会主动推送后续帧，
+    // Viewer 会一直停在 "Display Output Is Not Active"。
+    SendFramebufferUpdateRequest(cl, 0, 0, cl->width, cl->height, TRUE);
 }
 
 static void VncWorker(VncSession* s)
@@ -4975,7 +5051,7 @@ static void VncWorker(VncSession* s)
 
 // 断开并清理（后台线程调用）：保证不阻塞 UI 线程
 #ifdef LIBVNC_HAVE_CLIENT
-static void VncStopAndCleanupAsync(VncSession* s)
+static void VncStopAndCleanupAsync(VncSession* s, bool clearSurface = true)
 {
     if (!s) return;
 
@@ -4990,13 +5066,15 @@ static void VncStopAndCleanupAsync(VncSession* s)
         std::lock_guard<std::mutex> lk(s->lifecycle_mtx);
         s->running.store(false);
 #if defined(__OHOS__)
-        s->render_running.store(false);
-        s->render_cv.notify_all();
+        if (clearSurface) {
+            s->render_running.store(false);
+            s->render_cv.notify_all();
+        }
 #endif
 
         if (s->worker.joinable()) tWorker = std::move(s->worker);
 #if defined(__OHOS__)
-        if (s->render_worker.joinable()) tRender = std::move(s->render_worker);
+        if (clearSurface && s->render_worker.joinable()) tRender = std::move(s->render_worker);
 #endif
 
         oldClient = s->client;
@@ -5012,7 +5090,7 @@ static void VncStopAndCleanupAsync(VncSession* s)
     }
 
 #if defined(__OHOS__)
-    {
+    if (clearSurface) {
         std::lock_guard<std::mutex> lk1(s->surface_mtx);
         s->pending_surface_id = 0;
         s->pending_surface_w = 0;
@@ -5024,8 +5102,12 @@ static void VncStopAndCleanupAsync(VncSession* s)
         s->fb_w = 0;
         s->fb_h = 0;
         s->fb_bgra.clear();
+        s->pending_dirty = {};
+        s->fb_reset_gen++;
         s->frame_dirty.store(false);
     }
+#else
+    (void)clearSurface;
 #endif
 
     {
@@ -5042,8 +5124,8 @@ static void VncConnectAsync(VncSession* s, uint32_t seq, std::string host, int p
 {
     if (!s) return;
 
-    // 先把旧连接/线程清掉（不阻塞 UI）
-    VncStopAndCleanupAsync(s);
+    // 先把旧连接/线程清掉（不阻塞 UI），同时保留已绑定的 XComponent surface
+    VncStopAndCleanupAsync(s, false);
 
     // 如果期间被取消/更新了请求，则直接退出
     if (seq != s->connect_seq.load()) {
@@ -5061,14 +5143,15 @@ static void VncConnectAsync(VncSession* s, uint32_t seq, std::string host, int p
     cl->GotFrameBufferUpdate = VncGotUpdate;
     cl->canHandleNewFBSize = 1;
     cl->appData.shareDesktop = TRUE;
-    // Some HarmonyOS builds/packaged libvncclient variants may not fully support "tight"
-    // and can log "Unknown encoding 'tight'" during negotiation, causing unstable/blank
-    // rendering. Force a conservative, widely-supported encoding set.
-    //
-    // Note: we've observed libvncclient logging "Unknown encoding '<full string>'" when
-    // a list is supplied, so we keep it to the most compatible baseline first.
-    cl->appData.encodingsString = "raw";
-    HilogPrint(std::string("VNC: forcing encodingsString=") + cl->appData.encodingsString);
+    // Negotiate conservative compressed encodings supported by this repository's
+    // LibVNCClient build (tools/build_libvnc_ohos.sh disables JPEG, so avoid "tight").
+#if defined(LIBVNCSERVER_HAVE_LIBZ)
+    constexpr bool kHasLibZ = true;
+#else
+    constexpr bool kHasLibZ = false;
+#endif
+    cl->appData.encodingsString = aether::vnc::VncPreferredEncodings(kHasLibZ);
+    HilogPrint(std::string("VNC: negotiating encodingsString=") + cl->appData.encodingsString);
     cl->serverHost = strdup(host.c_str());
     cl->serverPort = port;
 
@@ -5245,9 +5328,12 @@ static napi_value VncSetSurface(napi_env env, napi_callback_info info) {
     // render_worker 的 thread 对象也受生命周期锁保护，避免与异步 disconnect/cleanup 并发 move/join 产生数据竞争
     {
         std::lock_guard<std::mutex> lk(sess->lifecycle_mtx);
-    if (!sess->render_running.load()) {
-        sess->render_running.store(true);
-        sess->render_worker = std::thread(VncRenderWorker, sess);
+        if (!sess->render_running.load()) {
+            if (sess->render_worker.joinable()) {
+                sess->render_worker.join();
+            }
+            sess->render_running.store(true);
+            sess->render_worker = std::thread(VncRenderWorker, sess);
         }
     }
     sess->render_cv.notify_one();

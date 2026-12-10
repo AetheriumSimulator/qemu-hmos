@@ -116,6 +116,17 @@ export interface QemuModule {
     height: number;
     pixels: ArrayBuffer;
   } | null;
+  vncGetInfo?(id: number): VncInfo;
+  vncSendPointer?(id: number, x: number, y: number, buttonMask: number): boolean;
+  vncSendKey?(id: number, keysym: number, down: boolean): boolean;
+  vncSetSurface?(id: number, surfaceId: string, width: number, height: number): boolean;
+  vncClearSurface?(id: number): boolean;
+}
+
+export interface VncInfo {
+  width: number;
+  height: number;
+  connected: boolean;
 }
 
 // 声明 native 模块
