@@ -491,7 +491,7 @@ export struct CommandPalette {
             if (this.isCommandMode || this.isTransitioning) {
               Text('/')
                 .fontSize(18)
-                .fontColor($r('app.color.accent'))
+                .fontColor($r('app.color.accent_text'))
                 .fontWeight(FontWeight.Bold)
                 .opacity(this.slashOpacity)
                 .translate({ x: this.slashTranslateX })
@@ -509,7 +509,7 @@ export struct CommandPalette {
             .height(40)
             .backgroundColor(Color.Transparent)
             .fontSize(15)
-            .caretColor($r('app.color.accent'))
+            .caretColor($r('app.color.accent_text'))
             .defaultFocus(true)
             .onChange((value: string): void => {
               const wasCommandMode = this.isCommandMode
@@ -592,12 +592,13 @@ export struct CommandPalette {
                   Row() {
                     SymbolGlyph(item.icon)
                       .fontSize(18)
-                      .fontColor([index === this.selectedIndex ? $r('app.color.accent') : $r('app.color.text_secondary')])
+                      .fontColor([index === this.selectedIndex ? $r('app.color.accent_text') : $r('app.color.text_secondary')])
                   }
                   .width(36)
                   .height(36)
                   .justifyContent(FlexAlign.Center)
-                  .backgroundColor(index === this.selectedIndex ? '#0A84FF1A' : Color.Transparent)
+                  .backgroundColor(index === this.selectedIndex ? $r('app.color.sidebar_item_selected') : Color.Transparent)
+                  .border({ width: index === this.selectedIndex ? 1 : 0, color: $r('app.color.border') })
                   .borderRadius(8)
                   .margin({ right: 12 })
                   
@@ -605,7 +606,7 @@ export struct CommandPalette {
                   Column() {
                     Text(item.title)
                       .fontSize(14)
-                      .fontColor(index === this.selectedIndex ? $r('app.color.accent') : $r('app.color.text_primary'))
+                      .fontColor(index === this.selectedIndex ? $r('app.color.accent_text') : $r('app.color.text_primary'))
                       .fontWeight(index === this.selectedIndex ? FontWeight.Medium : FontWeight.Normal)
                       .maxLines(1)
                       .textOverflow({ overflow: TextOverflow.Ellipsis })

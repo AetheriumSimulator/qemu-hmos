@@ -73,15 +73,15 @@ struct DownloadPage {
     }
   }
 
-  private getStatusColor(status: DownloadStatus): string {
+  private getStatusColor(status: DownloadStatus): ResourceColor {
     switch (status) {
-      case DownloadStatus.PENDING: return '#FFA500';
-      case DownloadStatus.DOWNLOADING: return '#4CAF50';
-      case DownloadStatus.PAUSED: return '#FF9800';
-      case DownloadStatus.COMPLETED: return '#2196F3';
-      case DownloadStatus.FAILED: return '#F44336';
-      case DownloadStatus.CANCELLED: return '#9E9E9E';
-      default: return '#9E9E9E';
+      case DownloadStatus.PENDING: return $r('app.color.status_warning');
+      case DownloadStatus.DOWNLOADING: return $r('app.color.status_running');
+      case DownloadStatus.PAUSED: return $r('app.color.status_warning');
+      case DownloadStatus.COMPLETED: return $r('app.color.status_info');
+      case DownloadStatus.FAILED: return $r('app.color.status_failed');
+      case DownloadStatus.CANCELLED: return $r('app.color.status_stopped');
+      default: return $r('app.color.status_stopped');
     }
   }
 
@@ -104,7 +104,7 @@ struct DownloadPage {
       .width('100%')
       .height(56)
       .padding({ left: 16, right: 16 })
-      .backgroundColor('#F8F9FA')
+      .backgroundColor($r('app.color.titlebar_background'))
       .justifyContent(FlexAlign.SpaceBetween)
       .alignItems(VerticalAlign.Center)
 
@@ -119,12 +119,12 @@ struct DownloadPage {
           
           Text('暂无下载任务')
             .fontSize(16)
-            .fontColor('#666666')
+            .fontColor($r('app.color.text_secondary'))
             .margin({ bottom: 8 })
           
           Text('点击右上角"添加"按钮开始下载')
             .fontSize(14)
-            .fontColor('#999999')
+            .fontColor($r('app.color.text_tertiary'))
         }
         .width('100%')
         .height('100%')
@@ -140,7 +140,7 @@ struct DownloadPage {
                   Text(task.filename)
                     .fontSize(16)
                     .fontWeight(FontWeight.Medium)
-                    .fontColor('#1A1A1A')
+                    .fontColor($r('app.color.text_primary'))
                     .flexGrow(1)
                     .maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -149,7 +149,8 @@ struct DownloadPage {
                     .fontSize(12)
                     .fontColor(this.getStatusColor(task.status))
                     .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-                    .backgroundColor(this.getStatusColor(task.status) + '20')
+                    .backgroundColor($r('app.color.status_badge_bg'))
+                    .border({ width: 1, color: $r('app.color.divider') })
                     .borderRadius(4)
                 }
                 .width('100%')
@@ -160,8 +161,8 @@ struct DownloadPage {
                   Progress({ value: task.progress, total: 100 })
                     .width('100%')
                     .height(4)
-                    .color('#4CAF50')
-                    .backgroundColor('#E0E0E0')
+                    .color($r('app.color.status_running'))
+                    .backgroundColor($r('app.color.divider'))
                     .margin({ bottom: 8 })
                 }
 
@@ -169,18 +170,18 @@ struct DownloadPage {
                 Row() {
                   Text(`${DownloadManager.formatFileSize(task.downloadedSize)} / ${DownloadManager.formatFileSize(task.totalSize)}`)
                     .fontSize(12)
-                    .fontColor('#666666')
+                    .fontColor($r('app.color.text_secondary'))
                   
                   if (task.status === DownloadStatus.DOWNLOADING) {
                     Text(` ${DownloadManager.formatFileSize(task.speed)}/s`)
                       .fontSize(12)
-                      .fontColor('#666666')
+                      .fontColor($r('app.color.text_secondary'))
                       .margin({ left: 8 })
                     
                     if (task.eta > 0) {
                       Text(` 剩余 ${DownloadManager.formatTime(task.eta)}`)
                         .fontSize(12)
-                        .fontColor('#666666')
+                        .fontColor($r('app.color.text_secondary'))
                         .margin({ left: 8 })
                     }
                   }
@@ -215,8 +216,8 @@ struct DownloadPage {
                       .onClick(() => this.cancelTask(task.id))
                       .fontSize(12)
                       .height(32)
-                      .backgroundColor('#F44336')
-                      .fontColor(Color.White)
+                      .backgroundColor($r('app.color.action_danger'))
+                      .fontColor($r('app.color.on_semantic_text'))
                   }
                 }
                 .width('100%')
@@ -224,7 +225,8 @@ struct DownloadPage {
               }
               .width('100%')
               .padding(16)
-              .backgroundColor(Color.White)
+              .backgroundColor($r('app.color.card_background'))
+              .border({ width: 1, color: $r('app.color.divider') })
               .borderRadius(8)
               .margin({ bottom: 8 })
             }
@@ -237,7 +239,7 @@ struct DownloadPage {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor('#F5F5F5')
+    .backgroundColor($r('app.color.page_background'))
 
     // 添加下载对话框
     if (this.showAddDialog) {
@@ -246,6 +248,7 @@ struct DownloadPage {
           Text('添加下载')
             .fontSize(18)
             .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.text_primary'))
             .margin({ bottom: 20 })
 
           TextInput({ placeholder: '请输入下载链接' })
@@ -267,14 +270,15 @@ struct DownloadPage {
             Button('确定')
               .onClick(() => this.addDownload())
               .flexGrow(1)
-              .backgroundColor('#4CAF50')
-              .fontColor(Color.White)
+              .backgroundColor($r('app.color.action_success'))
+              .fontColor($r('app.color.on_semantic_text'))
           }
           .width('100%')
         }
         .width('100%')
         .padding(20)
-        .backgroundColor(Color.White)
+        .backgroundColor($r('app.color.card_background'))
+        .border({ width: 1, color: $r('app.color.divider') })
         .borderRadius(8)
         .margin(16)
       }

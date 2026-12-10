@@ -1,4 +1,4 @@
-import { ThemeManager, AppTheme, ThemeMode } from '../common/ThemeManager.ets'
+import { ThemeManager, AppTheme, ThemeMode } from '../common/ThemeManager'
 import router from '@ohos.router'
 import { Button, ButtonType } from '@ohos.arkui.advanced.Button'
 import { Column, Row, Text, List, ListItem, ListItemGroup, Divider, Image } from '@ohos.arkui.advanced.Layout'
@@ -37,7 +37,7 @@ export struct SettingsPage {
         Button('返回')
           .type(ButtonType.Normal)
           .backgroundColor(Color.Transparent)
-          .fontColor(this.currentTheme.brandColor)
+          .fontColor(this.currentTheme.accentTextColor)
           .onClick(() => {
             this.goBack()
           })
@@ -88,8 +88,9 @@ export struct SettingsPage {
                 Row() {
                   Button('浅色')
                     .type(this.currentThemeMode === ThemeMode.LIGHT ? ButtonType.Capsule : ButtonType.Normal)
-                    .backgroundColor(this.currentThemeMode === ThemeMode.LIGHT ? this.currentTheme.brandColor : this.currentTheme.surfaceColor)
-                    .fontColor(this.currentThemeMode === ThemeMode.LIGHT ? Color.White : this.currentTheme.primaryTextColor)
+                    .backgroundColor(this.currentThemeMode === ThemeMode.LIGHT ? this.currentTheme.accentFillColor : this.currentTheme.surfaceColor)
+                    .fontColor(this.currentThemeMode === ThemeMode.LIGHT ? this.currentTheme.onAccentTextColor : this.currentTheme.primaryTextColor)
+                    .border({ width: 1, color: this.currentTheme.borderColor })
                     .fontSize(12)
                     .padding({ left: 12, right: 12, top: 6, bottom: 6 })
                     .onClick(() => {
@@ -98,8 +99,9 @@ export struct SettingsPage {
                   
                   Button('深色')
                     .type(this.currentThemeMode === ThemeMode.DARK ? ButtonType.Capsule : ButtonType.Normal)
-                    .backgroundColor(this.currentThemeMode === ThemeMode.DARK ? this.currentTheme.brandColor : this.currentTheme.surfaceColor)
-                    .fontColor(this.currentThemeMode === ThemeMode.DARK ? Color.White : this.currentTheme.primaryTextColor)
+                    .backgroundColor(this.currentThemeMode === ThemeMode.DARK ? this.currentTheme.accentFillColor : this.currentTheme.surfaceColor)
+                    .fontColor(this.currentThemeMode === ThemeMode.DARK ? this.currentTheme.onAccentTextColor : this.currentTheme.primaryTextColor)
+                    .border({ width: 1, color: this.currentTheme.borderColor })
                     .fontSize(12)
                     .padding({ left: 12, right: 12, top: 6, bottom: 6 })
                     .margin({ left: 8 })
@@ -109,8 +111,9 @@ export struct SettingsPage {
                   
                   Button('自动')
                     .type(this.currentThemeMode === ThemeMode.AUTO ? ButtonType.Capsule : ButtonType.Normal)
-                    .backgroundColor(this.currentThemeMode === ThemeMode.AUTO ? this.currentTheme.brandColor : this.currentTheme.surfaceColor)
-                    .fontColor(this.currentThemeMode === ThemeMode.AUTO ? Color.White : this.currentTheme.primaryTextColor)
+                    .backgroundColor(this.currentThemeMode === ThemeMode.AUTO ? this.currentTheme.accentFillColor : this.currentTheme.surfaceColor)
+                    .fontColor(this.currentThemeMode === ThemeMode.AUTO ? this.currentTheme.onAccentTextColor : this.currentTheme.primaryTextColor)
+                    .border({ width: 1, color: this.currentTheme.borderColor })
                     .fontSize(12)
                     .padding({ left: 12, right: 12, top: 6, bottom: 6 })
                     .margin({ left: 8 })

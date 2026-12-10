@@ -1,8 +1,11 @@
 import UIAbility from '@ohos.app.ability.UIAbility';
 import Want from '@ohos.app.ability.Want';
+import { Configuration } from '@ohos.app.ability.Configuration';
+import ConfigurationConstant from '@ohos.app.ability.ConfigurationConstant';
 import window from '@ohos.window';
 import display from '@ohos.display';
 import hilog from '@ohos.hilog';
+import ThemeManager from '../common/ThemeManager';
 import { StoragePaths } from '../utils/StoragePaths';
 import { initBreakpointStorage, updateBreakpointStorage } from '../utils/BreakpointSystem';
 import { MicrophoneManager } from '../managers/MicrophoneManager';
@@ -33,6 +36,22 @@ export default class EntryAbility extends UIAbility {
     
     // 初始化断点系统
     initBreakpointStorage();
+
+    // 同步系统深浅色模式到 ThemeManager（与 color.json 资源限定词保持一致）
+    this.syncSystemColorMode(this.context.config?.colorMode);
+  }
+
+  onConfigurationUpdate(newConfig: Configuration): void {
+    hilog.info(0x0000, 'EntryAbility', 'onConfigurationUpdate colorMode=%{public}d', newConfig.colorMode ?? -1);
+    this.syncSystemColorMode(newConfig.colorMode);
+  }
+
+  private syncSystemColorMode(colorMode?: ConfigurationConstant.ColorMode): void {
+    if (colorMode === undefined || colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET) {
+      return;
+    }
+    const isDark = colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
+    ThemeManager.updateSystemColorMode(isDark);
   }
   
   onNewWant(want: Want, launchParam: object): void {

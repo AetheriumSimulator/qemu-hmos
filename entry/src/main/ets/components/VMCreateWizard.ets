@@ -293,7 +293,7 @@ export struct VMCreateWizard {
       Row() {
         Column() {
           Row() {
-            SymbolGlyph($r('sys.symbol.gearshape')).fontSize(24).fontColor(['#FF9500']).margin({ right: 12 })
+            SymbolGlyph($r('sys.symbol.gearshape')).fontSize(24).fontColor([$r('app.color.status_warning')]).margin({ right: 12 })
             Column() {
               Text('高级设置').fontSize(16).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary'))
               Text('自定义机器类型、显卡、网卡等').fontSize(12).fontColor($r('app.color.text_tertiary')).margin({ top: 4 })
@@ -549,7 +549,7 @@ export struct VMCreateWizard {
       Text('您的系统需要多大内存？').fontSize(14).fontColor($r('app.color.text_secondary')).margin({ bottom: 24 })
       
       // 内存大小显示
-      Text(`${(this.memoryMB / 1024).toFixed(0)} GB`).fontSize(48).fontWeight(FontWeight.Bold).fontColor($r('app.color.accent')).margin({ bottom: 16 })
+      Text(`${(this.memoryMB / 1024).toFixed(0)} GB`).fontSize(48).fontWeight(FontWeight.Bold).fontColor($r('app.color.accent_text')).margin({ bottom: 16 })
       
       // 滑块
       Column() {
@@ -569,8 +569,9 @@ export struct VMCreateWizard {
           Button(`${mem / 1024} GB`)
             .type(ButtonType.Capsule)
             .height(36)
-            .backgroundColor(this.memoryMB === mem ? $r('app.color.accent') : $r('app.color.card_background'))
-            .fontColor(this.memoryMB === mem ? Color.White : $r('app.color.text_primary'))
+            .backgroundColor(this.memoryMB === mem ? $r('app.color.accent_fill') : $r('app.color.card_background'))
+            .fontColor(this.memoryMB === mem ? $r('app.color.on_accent_text') : $r('app.color.text_primary'))
+            .border({ width: 1, color: this.memoryMB === mem ? $r('app.color.accent_fill') : $r('app.color.divider') })
             .margin({ right: 8, bottom: 8 })
             .onClick(() => { this.memoryMB = mem })
         })
@@ -584,7 +585,7 @@ export struct VMCreateWizard {
       
       if (!this.noDisk) {
         // 硬盘大小显示
-        Text(`${this.diskSizeGB} GB`).fontSize(48).fontWeight(FontWeight.Bold).fontColor($r('app.color.accent')).margin({ bottom: 16 })
+        Text(`${this.diskSizeGB} GB`).fontSize(48).fontWeight(FontWeight.Bold).fontColor($r('app.color.accent_text')).margin({ bottom: 16 })
         
         // 滑块
         Column() {
@@ -604,8 +605,9 @@ export struct VMCreateWizard {
             Button(`${size} GB`)
               .type(ButtonType.Capsule)
               .height(36)
-              .backgroundColor(this.diskSizeGB === size ? $r('app.color.accent') : $r('app.color.card_background'))
-              .fontColor(this.diskSizeGB === size ? Color.White : $r('app.color.text_primary'))
+              .backgroundColor(this.diskSizeGB === size ? $r('app.color.accent_fill') : $r('app.color.card_background'))
+              .fontColor(this.diskSizeGB === size ? $r('app.color.on_accent_text') : $r('app.color.text_primary'))
+              .border({ width: 1, color: this.diskSizeGB === size ? $r('app.color.accent_fill') : $r('app.color.divider') })
               .margin({ right: 8, bottom: 8 })
               .onClick(() => { this.diskSizeGB = size })
           })
@@ -689,7 +691,8 @@ export struct VMCreateWizard {
           }.alignItems(HorizontalAlign.Start).layoutWeight(1)
           Button(this.isoPath ? '更换' : '选择')
             .type(ButtonType.Capsule).height(32)
-            .backgroundColor($r('app.color.accent'))
+            .backgroundColor($r('app.color.accent_fill'))
+            .fontColor($r('app.color.on_accent_text'))
             .onClick(() => this.selectISO())
         }.width('100%').padding(12).backgroundColor($r('app.color.card_background')).borderRadius(12)
       }.width('100%').margin({ bottom: 20 }).alignItems(HorizontalAlign.Start)
@@ -732,7 +735,7 @@ export struct VMCreateWizard {
   
   @Builder DoneStep() {
     Column() {
-      SymbolGlyph($r('sys.symbol.checkmark_circle_fill')).fontSize(64).fontColor(['#34C759']).margin({ bottom: 16 })
+      SymbolGlyph($r('sys.symbol.checkmark_circle_fill')).fontSize(64).fontColor([$r('app.color.status_running')]).margin({ bottom: 16 })
       Text('准备就绪！').fontSize(24).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
       Text('虚拟机配置已完成').fontSize(14).fontColor($r('app.color.text_secondary')).margin({ top: 8, bottom: 32 })
       
@@ -780,7 +783,8 @@ export struct VMCreateWizard {
         Button('下一步')
           .type(ButtonType.Capsule)
           .height(44)
-          .backgroundColor($r('app.color.accent'))
+          .backgroundColor($r('app.color.accent_fill'))
+          .fontColor($r('app.color.on_accent_text'))
           .layoutWeight(1)
           .onClick(() => this.goNext())
       } else {
@@ -789,6 +793,7 @@ export struct VMCreateWizard {
           .height(44)
           .backgroundColor($r('app.color.card_background'))
           .fontColor($r('app.color.text_primary'))
+          .border({ width: 1, color: $r('app.color.divider') })
           .layoutWeight(1)
           .margin({ right: 8 })
           .onClick(() => this.goBack())
@@ -796,7 +801,8 @@ export struct VMCreateWizard {
         Button('创建并启动')
           .type(ButtonType.Capsule)
           .height(44)
-          .backgroundColor('#34C759')
+          .backgroundColor($r('app.color.action_success'))
+          .fontColor($r('app.color.on_semantic_text'))
           .layoutWeight(1)
           .onClick(() => this.complete())
       }

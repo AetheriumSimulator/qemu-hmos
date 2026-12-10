@@ -29,11 +29,12 @@ export struct VMListPanel {
           // 汉堡菜单按钮
           Text('☰')
             .fontSize(16)
-            .fontColor('#8E8E93')
+            .fontColor($r('app.color.text_secondary'))
             .width(32)
             .height(32)
             .textAlign(TextAlign.Center)
-            .backgroundColor('#FFFFFF')
+            .backgroundColor($r('app.color.card_background'))
+            .border({ width: 1, color: $r('app.color.divider') })
             .borderRadius(8)
             .onClick(() => {
               console.info('汉堡菜单点击')
@@ -44,11 +45,12 @@ export struct VMListPanel {
           // 右侧占位图标
           Text('⋯')
             .fontSize(16)
-            .fontColor('#8E8E93')
+            .fontColor($r('app.color.text_secondary'))
             .width(32)
             .height(32)
             .textAlign(TextAlign.Center)
-            .backgroundColor('#FFFFFF')
+            .backgroundColor($r('app.color.card_background'))
+            .border({ width: 1, color: $r('app.color.divider') })
             .borderRadius(8)
             .onClick(() => {
               console.info('更多选项点击')
@@ -62,8 +64,10 @@ export struct VMListPanel {
           .width('100%')
           .height(40)
           .borderRadius(20)
-          .backgroundColor('#FFFFFF')
-          .border({ width: 1, color: '#E5E5EA' })
+          .backgroundColor($r('app.color.card_background'))
+          .fontColor($r('app.color.text_primary'))
+          .placeholderColor($r('app.color.text_tertiary'))
+          .border({ width: 1, color: $r('app.color.border') })
           .padding({ left: 16, right: 16 })
           .onChange((value: string) => {
             this.searchText = value
@@ -71,7 +75,7 @@ export struct VMListPanel {
       }
       .width('100%')
       .padding({ left: 16, right: 16, top: 16 })
-      .backgroundColor('#F2F2F7')
+      .backgroundColor($r('app.color.sidebar_background'))
       
       // 虚拟机列表
       List() {
@@ -81,7 +85,7 @@ export struct VMListPanel {
               // 左侧收藏星标
               Text(vm.isStarred ? '⭐' : '☆')
                 .fontSize(16)
-                .fontColor(vm.isStarred ? '#007AFF' : '#C7C7CC')
+                .fontColor(vm.isStarred ? $r('app.color.accent_text') : $r('app.color.text_tertiary'))
                 .margin({ right: 12 })
                 .onClick(() => {
                   vm.isStarred = !vm.isStarred
@@ -91,14 +95,14 @@ export struct VMListPanel {
               Column() {
                 Text(vm.name)
                   .fontSize(16)
-                  .fontColor('#000000')
+                  .fontColor($r('app.color.text_primary'))
                   .fontWeight(FontWeight.Medium)
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
                 
                 Text(`${vm.os} • ${this.getStatusText(vm.status)}`)
                   .fontSize(12)
-                  .fontColor('#8E8E93')
+                  .fontColor($r('app.color.text_secondary'))
                   .margin({ top: 2 })
               }
               .layoutWeight(1)
@@ -111,7 +115,8 @@ export struct VMListPanel {
             .width('100%')
             .height(52)
             .padding({ left: 16, right: 16 })
-            .backgroundColor(this.selectedVMId === vm.id ? '#EAF2FF' : '#FFFFFF')
+            .backgroundColor(this.selectedVMId === vm.id ? $r('app.color.sidebar_item_selected') : $r('app.color.card_background'))
+            .border({ width: 1, color: this.selectedVMId === vm.id ? $r('app.color.border') : $r('app.color.divider') })
             .borderRadius(12)
             .onClick(() => {
               this.selectedVMId = vm.id
@@ -125,14 +130,14 @@ export struct VMListPanel {
       }
       .layoutWeight(1)
       .padding({ left: 16, right: 16 })
-      .backgroundColor('#F2F2F7')
+      .backgroundColor($r('app.color.sidebar_background'))
       
       // 右下角创建按钮 (悬浮)
       Stack() {
         Button('新建虚拟机')
           .fontSize(14)
-          .fontColor('#FFFFFF')
-          .backgroundColor('#007AFF')
+          .fontColor($r('app.color.on_accent_text'))
+          .backgroundColor($r('app.color.accent_fill'))
           .borderRadius(12)
           .padding({ left: 16, right: 16, top: 8, bottom: 8 })
           .onClick(() => {
@@ -148,7 +153,7 @@ export struct VMListPanel {
     }
     .width(320)
     .height('100%')
-    .backgroundColor('#F2F2F7')
+    .backgroundColor($r('app.color.sidebar_background'))
   }
   
   private getFilteredVMs(): VMListItem[] {
@@ -170,13 +175,13 @@ export struct VMListPanel {
     }
   }
   
-  private getStatusColor(status: string): string {
+  private getStatusColor(status: string): ResourceColor {
     switch (status) {
-      case 'running': return '#34C759'
-      case 'stopped': return '#8E8E93'
-      case 'paused': return '#FF9500'
-      case 'error': return '#FF3B30'
-      default: return '#8E8E93'
+      case 'running': return $r('app.color.status_running')
+      case 'stopped': return $r('app.color.status_stopped')
+      case 'paused': return $r('app.color.status_warning')
+      case 'error': return $r('app.color.status_failed')
+      default: return $r('app.color.status_stopped')
     }
   }
   

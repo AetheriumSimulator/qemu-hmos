@@ -144,12 +144,12 @@ export struct CustomTitleBar {
           Row() {
             SymbolGlyph($r('sys.symbol.xmark'))
               .fontSize(15)
-              .fontColor([this.isHoveringClose ? Color.White : $r('app.color.text_secondary')])
+              .fontColor([this.isHoveringClose ? $r('app.color.on_semantic_text') : $r('app.color.text_secondary')])
           }
           .width(50)
           .height('100%')
           .justifyContent(FlexAlign.Center)
-          .backgroundColor(this.isHoveringClose ? '#E81123' : Color.Transparent)
+          .backgroundColor(this.isHoveringClose ? $r('app.color.action_danger') : Color.Transparent)
           .onClick((): void => { this.closeWindow() })
           .onHover((isHover: boolean): void => { this.isHoveringClose = isHover })
         }

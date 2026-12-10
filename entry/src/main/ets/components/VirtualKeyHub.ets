@@ -151,7 +151,7 @@ interface VirtualKey {
   keysym: number
   isModifier?: boolean
   width?: number        // 按键宽度倍数，默认1
-  color?: string
+  color?: ResourceColor
 }
 
 // 组合键配置
@@ -187,16 +187,16 @@ export struct VirtualKeyHub {
   
   // 修饰键定义
   private modifierKeys: VirtualKey[] = [
-    { label: 'Ctrl', keysym: KeySym.Control_L, isModifier: true, color: '#FF6B6B' },
-    { label: 'Alt', keysym: KeySym.Alt_L, isModifier: true, color: '#4ECDC4' },
-    { label: 'Shift', keysym: KeySym.Shift_L, isModifier: true, color: '#45B7D1' },
-    { label: '', icon: $r('app.media.ic_harmony_key'), keysym: KeySym.Super_L, isModifier: true, color: '#0078D4' },  // 鸿蒙键/Windows
-    { label: '', icon: $r('app.media.ic_xiaoyi_key'), keysym: KeySym.Super_R, isModifier: true, color: '#9B59B6' },  // 小艺键/Copilot
+    { label: 'Ctrl', keysym: KeySym.Control_L, isModifier: true, color: $r('app.color.modifier_ctrl') },
+    { label: 'Alt', keysym: KeySym.Alt_L, isModifier: true, color: $r('app.color.modifier_alt') },
+    { label: 'Shift', keysym: KeySym.Shift_L, isModifier: true, color: $r('app.color.modifier_shift') },
+    { label: '', icon: $r('app.media.ic_harmony_key'), keysym: KeySym.Super_L, isModifier: true, color: $r('app.color.modifier_win') },  // 鸿蒙键/Windows
+    { label: '', icon: $r('app.media.ic_xiaoyi_key'), keysym: KeySym.Super_R, isModifier: true, color: $r('app.color.modifier_ai') },  // 小艺键/Copilot
   ]
   
   // 功能键定义
   private functionKeys: VirtualKey[] = [
-    { label: 'Esc', keysym: KeySym.Escape, color: '#E74C3C' },
+    { label: 'Esc', keysym: KeySym.Escape, color: $r('app.color.action_danger') },
     { label: 'F1', keysym: KeySym.F1 },
     { label: 'F2', keysym: KeySym.F2 },
     { label: 'F3', keysym: KeySym.F3 },
@@ -225,7 +225,7 @@ export struct VirtualKeyHub {
     { label: '↓', keysym: KeySym.Down },
     { label: '←', keysym: KeySym.Left },
     { label: '→', keysym: KeySym.Right },
-    { label: '⏎', keysym: KeySym.Return, width: 1.5, color: '#2ECC71' },
+    { label: '⏎', keysym: KeySym.Return, width: 1.5, color: $r('app.color.action_success') },
   ]
   
   // 常用组合键
@@ -264,18 +264,19 @@ export struct VirtualKeyHub {
           Row() {
             Text('⌨')
               .fontSize(20)
-              .fontColor('#FFFFFF')
+              .fontColor($r('app.color.on_accent_text'))
           }
           .width(48)
           .height(48)
           .justifyContent(FlexAlign.Center)
-          .backgroundColor('rgba(0, 122, 255, 0.9)')
+          .backgroundColor($r('app.color.accent_fill'))
+          .border({ width: 1, color: $r('app.color.border') })
           .borderRadius(24)
           .shadow({
-            radius: 12,
-            color: 'rgba(0, 122, 255, 0.4)',
+            radius: 10,
+            color: $r('app.color.shadow'),
             offsetX: 0,
-            offsetY: 4
+            offsetY: 3
           })
           .onClick(() => {
             // 华为弹簧动画展开
@@ -300,10 +301,10 @@ export struct VirtualKeyHub {
           // 修饰键状态指示器（收起时也显示）
           if (this.ctrlLocked || this.altLocked || this.shiftLocked || this.winLocked) {
             Row() {
-              if (this.ctrlLocked) this.ModifierIndicator('C', '#FF6B6B')
-              if (this.altLocked) this.ModifierIndicator('A', '#4ECDC4')
-              if (this.shiftLocked) this.ModifierIndicator('S', '#45B7D1')
-              if (this.winLocked) this.ModifierIndicator('W', '#0078D4')
+              if (this.ctrlLocked) this.ModifierIndicator('C', $r('app.color.modifier_ctrl'))
+              if (this.altLocked) this.ModifierIndicator('A', $r('app.color.modifier_alt'))
+              if (this.shiftLocked) this.ModifierIndicator('S', $r('app.color.modifier_shift'))
+              if (this.winLocked) this.ModifierIndicator('W', $r('app.color.modifier_win'))
             }
             .margin({ left: 8 })
             .padding({ left: 8, right: 8, top: 4, bottom: 4 })
@@ -372,14 +373,14 @@ export struct VirtualKeyHub {
               Column() {
                 Text(tab)
                   .fontSize(13)
-                  .fontColor(this.activeTab === index ? '#FFFFFF' : '#888888')
+                  .fontColor(this.activeTab === index ? $r('app.color.on_semantic_text') : $r('app.color.vnc_waiting_text'))
                   .fontWeight(this.activeTab === index ? FontWeight.Medium : FontWeight.Normal)
                 
                 // 选中指示器
                 Row()
                   .width(this.activeTab === index ? 20 : 0)
                   .height(3)
-                  .backgroundColor('#007AFF')
+                  .backgroundColor($r('app.color.on_semantic_text'))
                   .borderRadius(1.5)
                   .margin({ top: 4 })
               }
@@ -397,7 +398,7 @@ export struct VirtualKeyHub {
             Button({ type: ButtonType.Circle }) {
               Text('✕')
                 .fontSize(14)
-                .fontColor('#888888')
+                .fontColor($r('app.color.vnc_waiting_text'))
             }
             .width(28)
             .height(28)
@@ -420,11 +421,11 @@ export struct VirtualKeyHub {
             Row() {
               Text('已锁定: ')
                 .fontSize(11)
-                .fontColor('#666666')
-              if (this.ctrlLocked) this.ModifierIndicator('Ctrl', '#FF6B6B')
-              if (this.altLocked) this.ModifierIndicator('Alt', '#4ECDC4')
-              if (this.shiftLocked) this.ModifierIndicator('Shift', '#45B7D1')
-              if (this.winLocked) this.ModifierIndicator('Win', '#0078D4')
+                .fontColor($r('app.color.vnc_waiting_text'))
+              if (this.ctrlLocked) this.ModifierIndicator('Ctrl', $r('app.color.modifier_ctrl'))
+              if (this.altLocked) this.ModifierIndicator('Alt', $r('app.color.modifier_alt'))
+              if (this.shiftLocked) this.ModifierIndicator('Shift', $r('app.color.modifier_shift'))
+              if (this.winLocked) this.ModifierIndicator('Win', $r('app.color.modifier_win'))
             }
             .width('100%')
             .padding({ left: 16, right: 16, top: 4, bottom: 4 })
@@ -475,10 +476,10 @@ export struct VirtualKeyHub {
   }
   
   @Builder
-  ModifierIndicator(label: string, color: string) {
+  ModifierIndicator(label: string, color: ResourceColor) {
     Text(label)
       .fontSize(10)
-      .fontColor('#FFFFFF')
+      .fontColor($r('app.color.on_semantic_text'))
       .fontWeight(FontWeight.Bold)
       .width(18)
       .height(18)
@@ -493,7 +494,7 @@ export struct VirtualKeyHub {
     Column() {
       Text('长按锁定，再次点击解锁')
         .fontSize(11)
-        .fontColor('#666666')
+        .fontColor($r('app.color.vnc_waiting_text'))
         .margin({ bottom: 8 })
       
       Row() {
@@ -516,27 +517,27 @@ export struct VirtualKeyHub {
         Image(key.icon)
           .width(28)
           .height(28)
-          .fillColor('#FFFFFF')
+          .fillColor($r('app.color.on_semantic_text'))
       } else {
         Text(key.label)
           .fontSize(key.label.length > 2 ? 14 : 20)
-          .fontColor('#FFFFFF')
+          .fontColor($r('app.color.on_semantic_text'))
           .fontWeight(FontWeight.Medium)
       }
       
       Text(this.getModifierLabel(key.keysym))
         .fontSize(9)
-        .fontColor('#AAAAAA')
+        .fontColor(this.isModifierLocked(key.keysym) ? $r('app.color.on_semantic_text') : $r('app.color.vnc_waiting_text'))
         .margin({ top: 2 })
     }
     .width(60)
     .height(60)
     .justifyContent(FlexAlign.Center)
-    .backgroundColor(this.isModifierLocked(key.keysym) ? key.color ?? '#555555' : '#3A3A3A')
+    .backgroundColor(this.isModifierLocked(key.keysym) ? key.color ?? $r('app.color.console_surface') : $r('app.color.console_surface'))
     .borderRadius(12)
     .border({
-      width: this.isModifierLocked(key.keysym) ? 2 : 0,
-      color: key.color ?? '#555555'
+      width: this.isModifierLocked(key.keysym) ? 2 : 1,
+      color: this.isModifierLocked(key.keysym) ? $r('app.color.on_semantic_text') : $r('app.color.divider')
     })
     .shadow({
       radius: 4,
@@ -679,18 +680,19 @@ export struct VirtualKeyHub {
             Column() {
               Text(combo.label)
                 .fontSize(12)
-                .fontColor('#FFFFFF')
+                .fontColor($r('app.color.on_semantic_text'))
                 .fontWeight(FontWeight.Medium)
               
               Text(combo.description ?? '')
                 .fontSize(9)
-                .fontColor('#888888')
+                .fontColor($r('app.color.vnc_waiting_text'))
                 .margin({ top: 2 })
             }
             .width('100%')
             .height(50)
             .justifyContent(FlexAlign.Center)
-            .backgroundColor('#3A3A3A')
+            .backgroundColor($r('app.color.console_surface'))
+            .border({ width: 1, color: $r('app.color.divider') })
             .borderRadius(8)
             .onClick(() => {
               this.sendCombo(combo)

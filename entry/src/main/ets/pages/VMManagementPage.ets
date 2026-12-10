@@ -4,6 +4,7 @@ import { EmptyState } from '../components/EmptyState'
 import promptAction from '@ohos.promptAction'
 import router from '@ohos.router'
 import qemu from 'qemu_hmos'
+import ThemeManager from '../common/ThemeManager'
 
 /**
  * 虚拟机概览信息组件
@@ -25,9 +26,10 @@ struct VMOverviewPanel {
             Text(this.vm.name)
               .fontSize(24)
               .fontWeight(FontWeight.Bold)
+              .fontColor($r('app.color.text_primary'))
             Text(this.vm.os)
               .fontSize(14)
-              .fontColor('#666666')
+              .fontColor($r('app.color.text_secondary'))
               .margin({ top: 4 })
           }
           .alignItems(HorizontalAlign.Start)
@@ -46,35 +48,36 @@ struct VMOverviewPanel {
               .margin({ left: 6 })
           }
           .padding({ horizontal: 12, vertical: 6 })
-          .backgroundColor(this.getStatusColor() + '20')
+          .backgroundColor($r('app.color.status_badge_bg'))
+          .border({ width: 1, color: $r('app.color.divider') })
           .borderRadius(16)
         }
         .width('100%')
         .padding(20)
 
-        Divider().color('#E0E0E0')
+        Divider().color($r('app.color.divider'))
 
         // 操作按钮
         Row() {
           if (this.vm.status === 'stopped') {
             Button('启动')
               .type(ButtonType.Normal)
-              .backgroundColor('#4CAF50')
-              .fontColor(Color.White)
+              .backgroundColor($r('app.color.action_success'))
+              .fontColor($r('app.color.on_semantic_text'))
               .borderRadius(8)
               .onClick(() => this.onStart?.())
           } else if (this.vm.status === 'running') {
             Button('停止')
               .type(ButtonType.Normal)
-              .backgroundColor('#f44336')
-              .fontColor(Color.White)
+              .backgroundColor($r('app.color.action_danger'))
+              .fontColor($r('app.color.on_semantic_text'))
               .borderRadius(8)
               .onClick(() => this.onStop?.())
 
             Button('连接')
               .type(ButtonType.Normal)
-              .backgroundColor('#2196F3')
-              .fontColor(Color.White)
+              .backgroundColor($r('app.color.accent_fill'))
+              .fontColor($r('app.color.on_accent_text'))
               .borderRadius(8)
               .margin({ left: 12 })
               .onClick(() => this.onConnect?.())
@@ -84,21 +87,22 @@ struct VMOverviewPanel {
 
           Button('删除')
             .type(ButtonType.Normal)
-            .backgroundColor('#FF5722')
-            .fontColor(Color.White)
+            .backgroundColor($r('app.color.action_danger'))
+            .fontColor($r('app.color.on_semantic_text'))
             .borderRadius(8)
             .onClick(() => this.onDelete?.())
         }
         .width('100%')
         .padding(20)
 
-        Divider().color('#E0E0E0')
+        Divider().color($r('app.color.divider'))
 
         // 虚拟机信息
         Column() {
           Text('虚拟机信息')
             .fontSize(18)
             .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.text_primary'))
             .margin({ bottom: 16 })
 
           this.InfoRow('ID', this.vm.id)
@@ -110,7 +114,7 @@ struct VMOverviewPanel {
         .padding(20)
         .alignItems(HorizontalAlign.Start)
 
-        Divider().color('#E0E0E0')
+        Divider().color($r('app.color.divider'))
 
         // Windows 11 兼容性检查（如果是 Windows VM）
         if (this.vm.os.includes('Windows')) {
@@ -140,11 +144,11 @@ struct VMOverviewPanel {
     Row() {
       Text(label)
         .fontSize(14)
-        .fontColor('#666666')
+        .fontColor($r('app.color.text_secondary'))
         .width(100)
       Text(value)
         .fontSize(14)
-        .fontColor('#333333')
+        .fontColor($r('app.color.text_primary'))
     }
     .width('100%')
     .margin({ bottom: 8 })
@@ -155,7 +159,7 @@ struct VMOverviewPanel {
     Row() {
       Text(feature)
         .fontSize(14)
-        .fontColor('#666666')
+        .fontColor($r('app.color.text_secondary'))
         .width(120)
       Row() {
         Image(available ? $r('app.media.ic_check') : $r('app.media.ic_close'))
@@ -163,7 +167,7 @@ struct VMOverviewPanel {
           .height(16)
         Text(available ? '可用' : '不可用')
           .fontSize(14)
-          .fontColor(available ? '#4CAF50' : '#f44336')
+          .fontColor(available ? $r('app.color.status_running') : $r('app.color.status_failed'))
           .margin({ left: 4 })
       }
     }
@@ -171,17 +175,17 @@ struct VMOverviewPanel {
     .margin({ bottom: 8 })
   }
 
-  private getStatusColor(): string {
+  private getStatusColor(): ResourceColor {
     switch (this.vm.status) {
       case 'running':
-        return '#4CAF50'
+        return $r('app.color.status_running')
       case 'stopped':
-        return '#9E9E9E'
+        return $r('app.color.status_stopped')
       case 'starting':
       case 'stopping':
-        return '#FF9800'
+        return $r('app.color.status_warning')
       default:
-        return '#9E9E9E'
+        return $r('app.color.status_stopped')
     }
   }
 
@@ -233,7 +237,7 @@ struct VMCreateDialog {
       Column() {
         Text('虚拟机名称')
           .fontSize(14)
-          .fontColor('#666666')
+          .fontColor($r('app.color.text_secondary'))
           .margin({ bottom: 8 })
         TextInput({ placeholder: '请输入虚拟机名称', text: this.vmName })
           .onChange((value: string) => { this.vmName = value })
@@ -248,7 +252,7 @@ struct VMCreateDialog {
       Column() {
         Text('操作系统')
           .fontSize(14)
-          .fontColor('#666666')
+          .fontColor($r('app.color.text_secondary'))
           .margin({ bottom: 8 })
         Select(this.osOptions.map(os => ({ value: os })))
           .selected(0)
@@ -266,7 +270,7 @@ struct VMCreateDialog {
       Column() {
         Text(`内存: ${this.memory} MB`)
           .fontSize(14)
-          .fontColor('#666666')
+          .fontColor($r('app.color.text_secondary'))
           .margin({ bottom: 8 })
         Slider({
           value: this.memory,
@@ -285,7 +289,7 @@ struct VMCreateDialog {
       Column() {
         Text(`磁盘: ${this.diskSize} GB`)
           .fontSize(14)
-          .fontColor('#666666')
+          .fontColor($r('app.color.text_secondary'))
           .margin({ bottom: 8 })
         Slider({
           value: this.diskSize,
@@ -304,8 +308,9 @@ struct VMCreateDialog {
       Row() {
         Button('取消')
           .type(ButtonType.Normal)
-          .backgroundColor('#E0E0E0')
-          .fontColor('#333333')
+          .backgroundColor($r('app.color.sidebar_background'))
+          .fontColor($r('app.color.text_primary'))
+          .border({ width: 1, color: $r('app.color.divider') })
           .borderRadius(8)
           .onClick(() => {
             this.controller.close()
@@ -313,8 +318,8 @@ struct VMCreateDialog {
 
         Button('创建')
           .type(ButtonType.Normal)
-          .backgroundColor('#2196F3')
-          .fontColor(Color.White)
+          .backgroundColor($r('app.color.accent_fill'))
+          .fontColor($r('app.color.on_accent_text'))
           .borderRadius(8)
           .margin({ left: 16 })
           .onClick(() => {
@@ -466,8 +471,8 @@ export struct VMManagementPage {
       title: '确认删除',
       message: `确定要删除虚拟机 "${vm.name}" 吗？此操作不可撤销。`,
       buttons: [
-        { text: '取消', color: '#666666' },
-        { text: '删除', color: '#f44336' }
+        { text: '取消', color: ThemeManager.getCurrentTheme().secondaryTextColor },
+        { text: '删除', color: ThemeManager.getCurrentTheme().errorColor }
       ]
     }).then(result => {
       if (result.index === 1) {
@@ -533,7 +538,7 @@ export struct VMManagementPage {
                 .height(32)
               Text('处理中...')
                 .fontSize(14)
-                .fontColor('#666666')
+                .fontColor($r('app.color.text_secondary'))
                 .margin({ left: 12 })
             }
             .width('100%')
