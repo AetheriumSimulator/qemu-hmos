@@ -8,6 +8,21 @@
  * - Ctrl+Alt+C 全局快捷键打开
  */
 import hilog from '@ohos.hilog'
+import accessibility from '@ohos.accessibility'
+import { KeyCode } from '@kit.InputKit'
+import {
+  type VMInfo,
+  CommandPaletteKeyCodes,
+  findVmByName,
+  clampSelectionIndex,
+  computeSelectionScrollOffset,
+  canExitCommandModeOnBackspace,
+  resolvePaletteKeyAction,
+  validateVmTargetCommand,
+  validateVmRunCommand
+} from '../utils/CommandPaletteLogic'
+
+export type { VMInfo } from '../utils/CommandPaletteLogic'
 
 // 搜索结果项类型
 type ResultType = 'vm' | 'command' | 'history'
@@ -32,14 +47,6 @@ interface CommandDef {
   execute: (args: string[]) => void
 }
 
-// VM 信息（外部传入）
-export interface VMInfo {
-  id: string
-  name: string
-  status: string  // running | stopped | paused
-  osType: string  // Windows | Linux
-}
-
 // 历史记录项
 interface HistoryItem {
   type: 'vm' | 'command'
@@ -56,6 +63,7 @@ export struct CommandPalette {
   @State isCommandMode: boolean = false
   @State placeholder: string = '搜索虚拟机或输入 / 执行指令...'
   @State commandHistory: HistoryItem[] = []
+  @State errorMessage: string = ''
   // 动画状态
   @State panelOpacity: number = 0
   @State slashTranslateX: number = 60   // 斜杠从右向左滑动的位移（60为隐藏位置）
@@ -80,20 +88,39 @@ export struct CommandPalette {
   
   // 命令列表
   private commands: CommandDef[] = []
+  private resultScroller: Scroller = new Scroller()
+  private isClosing: boolean = false
+  private closeTimerId: number = -1
+  private focusTimerId: number = -1
   
   aboutToAppear(): void {
+    this.isClosing = false
+    this.errorMessage = ''
     this.initCommands()
     this.updateResults()
     // 初始化动画状态
     this.slashTranslateX = 60
     this.slashOpacity = 0
     this.resultListHeight = 400  // 初始化为完整高度（非命令模式）
-    // 触发淡入动画
-    setTimeout((): void => {
+    // 触发淡入动画并请求输入框焦点
+    this.focusTimerId = setTimeout((): void => {
+      this.focusTimerId = -1
+      focusControl.requestFocus('command_palette_input')
       animateTo({ duration: 200, curve: Curve.EaseOut }, (): void => {
         this.panelOpacity = 1
       })
     }, 10)
+  }
+
+  aboutToDisappear(): void {
+    if (this.focusTimerId !== -1) {
+      clearTimeout(this.focusTimerId)
+      this.focusTimerId = -1
+    }
+    if (this.closeTimerId !== -1) {
+      clearTimeout(this.closeTimerId)
+      this.closeTimerId = -1
+    }
   }
   
   private initCommands(): void {
@@ -114,12 +141,13 @@ export struct CommandPalette {
         desc: '启动选中的虚拟机 (用法: /vm.start <虚拟机名>)',
         icon: $r('sys.symbol.play_fill'),
         execute: (args: string[]): void => {
-          const vmName = args.join(' ')
-          const vm = this.findVmByName(vmName)
-          if (vm && this.onStartVm) {
-            this.onStartVm(vm.id)
-          } else if (!vm && vmName) {
-            this.showError(`找不到虚拟机: ${vmName}`)
+          const validation = validateVmTargetCommand(this.vmList, args)
+          if (!validation.valid) {
+            this.showError(validation.errorMessage)
+            return
+          }
+          if (validation.vm && this.onStartVm) {
+            this.onStartVm(validation.vm.id)
           }
           this.close()
         }
@@ -130,12 +158,13 @@ export struct CommandPalette {
         desc: '停止运行中的虚拟机 (用法: /vm.stop <虚拟机名>)',
         icon: $r('sys.symbol.square_fill'),
         execute: (args: string[]): void => {
-          const vmName = args.join(' ')
-          const vm = this.findVmByName(vmName)
-          if (vm && this.onStopVm) {
-            this.onStopVm(vm.id)
-          } else if (!vm && vmName) {
-            this.showError(`找不到虚拟机: ${vmName}`)
+          const validation = validateVmTargetCommand(this.vmList, args)
+          if (!validation.valid) {
+            this.showError(validation.errorMessage)
+            return
+          }
+          if (validation.vm && this.onStopVm) {
+            this.onStopVm(validation.vm.id)
           }
           this.close()
         }
@@ -146,12 +175,13 @@ export struct CommandPalette {
         desc: '打开虚拟机的 VNC 查看器 (用法: /vm.vnc <虚拟机名>)',
         icon: $r('sys.symbol.display'),
         execute: (args: string[]): void => {
-          const vmName = args.join(' ')
-          const vm = this.findVmByName(vmName)
-          if (vm && this.onOpenVnc) {
-            this.onOpenVnc(vm.id)
-          } else if (!vm && vmName) {
-            this.showError(`找不到虚拟机: ${vmName}`)
+          const validation = validateVmTargetCommand(this.vmList, args)
+          if (!validation.valid) {
+            this.showError(validation.errorMessage)
+            return
+          }
+          if (validation.vm && this.onOpenVnc) {
+            this.onOpenVnc(validation.vm.id)
           }
           this.close()
         }
@@ -162,12 +192,13 @@ export struct CommandPalette {
         desc: '打开 VM 的串口控制台 (用法: /vm.console <虚拟机名>)',
         icon: $r('sys.symbol.doc_plaintext_and_pencil'),
         execute: (args: string[]): void => {
-          const vmName = args.join(' ')
-          const vm = this.findVmByName(vmName)
-          if (vm && this.onOpenConsole) {
-            this.onOpenConsole(vm.id)
-          } else if (!vm && vmName) {
-            this.showError(`找不到虚拟机: ${vmName}`)
+          const validation = validateVmTargetCommand(this.vmList, args)
+          if (!validation.valid) {
+            this.showError(validation.errorMessage)
+            return
+          }
+          if (validation.vm && this.onOpenConsole) {
+            this.onOpenConsole(validation.vm.id)
           }
           this.close()
         }
@@ -179,25 +210,15 @@ export struct CommandPalette {
         icon: $r('sys.symbol.chevron_right'),
         shortcut: 'Ctrl+Shift+R',
         execute: (args: string[]): void => {
-          if (args.length < 2) {
-            this.showError('用法: /vm.run <虚拟机名> <命令>')
+          const validation = validateVmRunCommand(this.vmList, args)
+          if (!validation.valid) {
+            this.showError(validation.errorMessage)
             return
           }
-          // 第一个参数是虚拟机名，其余是命令
-          const vmName = args[0]
-          const command = args.slice(1).join(' ')
-          const vm = this.findVmByName(vmName)
-          if (vm) {
-            if (vm.status !== 'running') {
-              this.showError(`虚拟机 ${vmName} 未运行`)
-              return
-            }
-            if (this.onExecuteInVm) {
-              this.onExecuteInVm(vmName, command)
-              this.addHistory('command', `/vm.run ${vmName} ${command}`)
-            }
-          } else {
-            this.showError(`找不到虚拟机: ${vmName}`)
+          if (validation.vm && validation.command !== undefined && this.onExecuteInVm) {
+            const vmName = args[0]
+            this.onExecuteInVm(vmName, validation.command)
+            this.addHistory('command', `/vm.run ${vmName} ${validation.command}`)
           }
           this.close()
         }
@@ -249,17 +270,29 @@ export struct CommandPalette {
   }
   
   private findVmByName(name: string): VMInfo | undefined {
-    if (!name) return undefined
-    const lowerName = name.toLowerCase()
-    return this.vmList.find((vm): boolean => 
-      vm.name.toLowerCase() === lowerName || 
-      vm.name.toLowerCase().includes(lowerName)
-    )
+    return findVmByName(this.vmList, name)
   }
   
   private showError(msg: string): void {
-    hilog.error(0x0000, 'CMD', msg)
-    // TODO: 显示错误提示
+    hilog.error(0x0000, 'CMD', '%{public}s', msg)
+    this.errorMessage = msg
+    this.announceError(msg)
+  }
+
+  private announceError(msg: string): void {
+    try {
+      const eventInfo: accessibility.EventInfo = {
+        type: 'announceForAccessibility',
+        bundleName: 'com.caidingding233.qemuhmos',
+        triggerAction: 'common',
+        textAnnouncedForAccessibility: msg
+      }
+      accessibility.sendAccessibilityEvent(eventInfo).catch((err: Error): void => {
+        hilog.warn(0x0000, 'CMD', '无障碍播报失败: %{public}s', err.message)
+      })
+    } catch (err) {
+      hilog.warn(0x0000, 'CMD', '无障碍播报异常: %{public}s', (err as Error).message)
+    }
   }
   
   private addHistory(type: 'vm' | 'command', value: string): void {
@@ -268,23 +301,31 @@ export struct CommandPalette {
   }
   
   private close(): void {
+    if (this.isClosing) {
+      return
+    }
+    this.isClosing = true
+    this.errorMessage = ''
     // 触发淡出动画
     animateTo({ duration: 150, curve: Curve.EaseIn }, (): void => {
       this.panelOpacity = 0
     })
     // 动画结束后执行关闭
-    setTimeout((): void => {
+    this.closeTimerId = setTimeout((): void => {
+      this.closeTimerId = -1
       this.displayText = ''
       this.results = []
       this.selectedIndex = 0
       this.isCommandMode = false
+      this.errorMessage = ''
+      this.isClosing = false
       if (this.onClose) this.onClose()
     }, 150)
   }
 
   // 处理 backspace 退出命令模式（带动画）
   private handleBackspace(): void {
-    if (this.isCommandMode && this.displayText === '') {
+    if (canExitCommandModeOnBackspace(this.isCommandMode, this.displayText, this.isTransitioning)) {
       this.exitCommandModeWithAnimation()
     }
   }
@@ -458,10 +499,63 @@ export struct CommandPalette {
   }
   
   private moveSelection(delta: number): void {
-    const newIndex = this.selectedIndex + delta
-    if (newIndex >= 0 && newIndex < this.results.length) {
-      this.selectedIndex = newIndex
+    if (this.results.length === 0) {
+      this.selectedIndex = 0
+      return
     }
+    const newIndex = clampSelectionIndex(this.selectedIndex, delta, this.results.length)
+    if (newIndex !== this.selectedIndex) {
+      this.selectedIndex = newIndex
+      this.scrollSelectedIntoView()
+    }
+  }
+
+  private scrollSelectedIntoView(): void {
+    const currentOffset = this.resultScroller.currentOffset()
+    const scrollY = currentOffset ? currentOffset.yOffset : 0
+    const targetY = computeSelectionScrollOffset(this.selectedIndex, scrollY, this.resultListHeight)
+    if (targetY !== null) {
+      this.resultScroller.scrollTo({ xOffset: 0, yOffset: targetY })
+    }
+  }
+
+  private normalizeKeyCode(keyCode: number): number {
+    if (keyCode === KeyCode.KEYCODE_DPAD_UP) return CommandPaletteKeyCodes.DPAD_UP
+    if (keyCode === KeyCode.KEYCODE_DPAD_DOWN) return CommandPaletteKeyCodes.DPAD_DOWN
+    if (keyCode === KeyCode.KEYCODE_ESCAPE) return CommandPaletteKeyCodes.ESCAPE
+    if (keyCode === KeyCode.KEYCODE_TAB) return CommandPaletteKeyCodes.TAB
+    if (keyCode === KeyCode.KEYCODE_DEL) return CommandPaletteKeyCodes.DEL
+    return keyCode
+  }
+
+  private handleKeyEvent(event: KeyEvent): boolean {
+    const action = resolvePaletteKeyAction(
+      event.type === KeyType.Down,
+      this.normalizeKeyCode(event.keyCode),
+      this.isCommandMode,
+      this.displayText,
+      this.isTransitioning
+    )
+    if (action === 'move_up') {
+      this.moveSelection(-1)
+      return true
+    }
+    if (action === 'move_down') {
+      this.moveSelection(1)
+      return true
+    }
+    if (action === 'close') {
+      this.close()
+      return true
+    }
+    if (action === 'trap_tab') {
+      return true
+    }
+    if (action === 'backspace_exit') {
+      this.handleBackspace()
+      return true
+    }
+    return false
   }
 
   build() {
@@ -505,13 +599,22 @@ export struct CommandPalette {
             text: this.displayText, 
             placeholder: this.placeholder 
           })
+            .id('command_palette_input')
             .layoutWeight(1)
             .height(40)
             .backgroundColor(Color.Transparent)
             .fontSize(15)
             .caretColor($r('app.color.accent_text'))
             .defaultFocus(true)
+            .onKeyEvent((event: KeyEvent): void => {
+              if (this.handleKeyEvent(event)) {
+                event.stopPropagation()
+              }
+            })
             .onChange((value: string): void => {
+              if (this.errorMessage) {
+                this.errorMessage = ''
+              }
               const wasCommandMode = this.isCommandMode
               
               // 检测是否刚输入 /（触发进入命令模式动画）
@@ -581,10 +684,34 @@ export struct CommandPalette {
         .backgroundColor($r('app.color.card_background'))
         
         Divider().color($r('app.color.divider'))
+
+        // 内联错误提示横幅（高对比度，不抢占输入框焦点）
+        if (this.errorMessage.length > 0) {
+          Row() {
+            SymbolGlyph($r('sys.symbol.exclamationmark_triangle_fill'))
+              .fontSize(15)
+              .fontColor(['#FFFFFF'])
+              .margin({ right: 8 })
+            Text(this.errorMessage)
+              .fontSize(13)
+              .fontColor('#FFFFFF')
+              .fontWeight(FontWeight.Medium)
+              .layoutWeight(1)
+              .maxLines(2)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+          .id('command_palette_error_banner')
+          .width('100%')
+          .padding({ left: 16, right: 16, top: 8, bottom: 8 })
+          .backgroundColor('#B3261E')
+          .alignItems(VerticalAlign.Center)
+          .focusable(false)
+          .accessibilityText(`错误：${this.errorMessage}`)
+        }
         
         // 结果列表（带展开动画）
         if (this.results.length > 0) {
-          Scroll() {
+          Scroll(this.resultScroller) {
             Column() {
               ForEach(this.results, (item: SearchResult, index: number) => {
                 Row() {
@@ -738,12 +865,18 @@ export struct CommandPalette {
         offsetY: 12
       })
       .clip(true)
+      .focusScopeId('command_palette_scope', true)
       .margin({ top: 80 })
       .opacity(this.panelOpacity)
       .scale({ x: 0.98 + 0.02 * this.panelOpacity, y: 0.98 + 0.02 * this.panelOpacity })
     }
     .width('100%')
     .height('100%')
+    .onKeyEvent((event: KeyEvent): void => {
+      if (this.handleKeyEvent(event)) {
+        event.stopPropagation()
+      }
+    })
   }
 }
 

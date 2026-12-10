@@ -6,6 +6,7 @@
  */
 import window from '@ohos.window'
 import hilog from '@ohos.hilog'
+import { KeyCode } from '@kit.InputKit'
 
 @Component
 export struct CustomTitleBar {
@@ -103,8 +104,18 @@ export struct CustomTitleBar {
         .padding({ left: 14, right: 14 })
         .backgroundColor($r('app.color.sidebar_background'))
         .borderRadius(8)
+        .id('titlebar_search_trigger')
+        .focusable(true)
+        .accessibilityText('打开命令面板，快捷键 Ctrl+Alt+C')
         .onClick((): void => {
           if (this.onSearchClick) this.onSearchClick()
+        })
+        .onKeyEvent((event: KeyEvent): void => {
+          if (event.type === KeyType.Down &&
+            (event.keyCode === KeyCode.KEYCODE_ENTER || event.keyCode === KeyCode.KEYCODE_SPACE)) {
+            if (this.onSearchClick) this.onSearchClick()
+            event.stopPropagation()
+          }
         })
         .hoverEffect(HoverEffect.Highlight)
       }

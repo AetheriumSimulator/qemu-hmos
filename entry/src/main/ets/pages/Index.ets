@@ -16,8 +16,10 @@ import { StoragePaths } from '../utils/StoragePaths'
 import promptAction from '@ohos.promptAction'
 import type { CoreDiag } from '../types/qemu'
 import { curves } from '@kit.ArkUI'
+import { KeyCode } from '@kit.InputKit'
 import { CustomTitleBar } from '../components/CustomTitleBar'
 import { CommandPalette, VMInfo } from '../components/CommandPalette'
+import { CommandPaletteFocusTracker } from '../utils/CommandPaletteLogic'
 import { VMCreateWizard, WizardResult } from '../components/VMCreateWizard'
 import deviceInfo from '@ohos.deviceInfo'
 import { vncSettings } from '../managers/VNCSettings'
@@ -225,6 +227,7 @@ struct Index {
   
   // 命令面板
   @State showCommandPalette: boolean = false
+  private commandPaletteFocusTracker: CommandPaletteFocusTracker = new CommandPaletteFocusTracker()
   // 侧边栏显示控制（仅在虚拟机页面使用）
   @State showSidebar: boolean = true
   // 窗口宽度（用于响应式布局）
@@ -2426,7 +2429,7 @@ struct Index {
             windowTitle: 'Aether Engine',
             showSearch: true,
             showWindowControls: this.windowMode === 'split',  // 分屏显示控制键，浮窗用系统键
-            onSearchClick: (): void => { this.showCommandPalette = true }
+            onSearchClick: (): void => { this.openCommandPalette('titlebar_search_trigger') }
           })
         }
         
@@ -2483,7 +2486,17 @@ struct Index {
                   } else {
                     // 自由多窗模式：点击打开命令面板
                     Text('搜索').fontSize(14).fontColor($r('app.color.text_tertiary')).layoutWeight(1)
-                      .onClick((): void => { this.showCommandPalette = true })
+                      .id('sidebar_search_trigger')
+                      .focusable(true)
+                      .accessibilityText('打开命令面板')
+                      .onClick((): void => { this.openCommandPalette('sidebar_search_trigger') })
+                      .onKeyEvent((event: KeyEvent): void => {
+                        if (event.type === KeyType.Down &&
+                          (event.keyCode === KeyCode.KEYCODE_ENTER || event.keyCode === KeyCode.KEYCODE_SPACE)) {
+                          this.openCommandPalette('sidebar_search_trigger')
+                          event.stopPropagation()
+                        }
+                      })
                   }
               }.width('100%').height(36).padding({ left: 12, right: 12 }).backgroundColor($r('app.color.card_background')).borderRadius(10).margin({ bottom: 16 })
               }
@@ -2833,6 +2846,8 @@ struct Index {
           }.layoutWeight(1)
         } // 结束展开模式的 else
       }.width('100%').height('100%')
+      .focusable(!this.showCommandPalette)
+      .accessibilityLevel(this.showCommandPalette ? 'no-hide-descendants' : 'auto')
       // ========== 系统半模态弹窗（统一使用一个 bindSheet） ==========
       .bindSheet(
         this.sheetVisible,
@@ -2862,7 +2877,7 @@ struct Index {
             status: vm.status,
             osType: vm.osType
           })),
-          onClose: (): void => { this.showCommandPalette = false },
+          onClose: (): void => { this.closeCommandPalette(true) },
           onNavigateToVm: (vmId: string): void => {
             this.selectedVmId = vmId
             this.currentTab = 0
@@ -2874,6 +2889,7 @@ struct Index {
             promptAction.showToast({ message: `执行: ${command}` })
           },
           onCreateVm: (): void => {
+            this.commandPaletteFocusTracker.suppressRestore()
             this.showCommandPalette = false
             this.openWizard()
           },
@@ -2881,6 +2897,7 @@ struct Index {
             const vm = this.vms.find((v: VMMeta): boolean => v.id === vmId)
             if (vm) {
               // 命令面板触发的 /vm.start 打开启动模式选择面板
+              this.commandPaletteFocusTracker.suppressRestore()
               this.showCommandPalette = false
               this.startTargetVM = vm
               this.openSheet('startMode')
@@ -2897,11 +2914,13 @@ struct Index {
             }
           },
           onOpenConsole: (vmId: string): void => {
+            this.commandPaletteFocusTracker.suppressRestore()
             this.showCommandPalette = false
             this.openConsole(vmId)
           },
           onExportLogs: (): void => { this.exportLogs() },
           onOpenSettings: (): void => {
+            this.commandPaletteFocusTracker.suppressRestore()
             this.showCommandPalette = false
             this.currentSheet = 'settings'
             this.sheetVisible = true
@@ -2911,6 +2930,51 @@ struct Index {
     }
     .width('100%')
     .height('100%')
+    .onKeyEvent((event: KeyEvent): void => {
+      this.handleGlobalKeyEvent(event)
+    })
+  }
+
+  private getDefaultCommandPaletteTriggerId(): string {
+    if (this.showCustomTitleBar) {
+      return 'titlebar_search_trigger'
+    }
+    if (!this.isCompact && this.showSidebar && this.windowWidth >= 1153 && this.windowMode === 'floating') {
+      return 'sidebar_search_trigger'
+    }
+    return ''
+  }
+
+  private openCommandPalette(triggerId: string): void {
+    this.commandPaletteFocusTracker.open(triggerId)
+    this.showCommandPalette = true
+  }
+
+  private closeCommandPalette(restoreFocus: boolean): void {
+    this.showCommandPalette = false
+    const restoreTargetId = this.commandPaletteFocusTracker.consumeRestoreTarget(restoreFocus)
+    if (restoreTargetId.length > 0) {
+      setTimeout((): void => {
+        focusControl.requestFocus(restoreTargetId)
+      }, 0)
+    }
+  }
+
+  private handleGlobalKeyEvent(event: KeyEvent): void {
+    if (event.type !== KeyType.Down || event.keyCode !== KeyCode.KEYCODE_C) {
+      return
+    }
+    const hasCtrlAlt = event.getModifierKeyState ? event.getModifierKeyState(['Ctrl', 'Alt']) : false
+    const hasShift = event.getModifierKeyState ? event.getModifierKeyState(['Shift']) : false
+    if (!hasCtrlAlt || hasShift) {
+      return
+    }
+    if (this.showCommandPalette) {
+      this.closeCommandPalette(true)
+    } else {
+      this.openCommandPalette(this.getDefaultCommandPaletteTriggerId())
+    }
+    event.stopPropagation()
   }
 
   // 半模态内容 Builder（根据 currentSheet 类型渲染不同内容）
