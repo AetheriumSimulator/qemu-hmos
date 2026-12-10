@@ -32,6 +32,8 @@ jobs:
         run: python -m unittest discover -s tools -p 'test_curl_source.py' -v
       - name: Test OHAudio patch and native argument contract
         run: python -m unittest discover -s tools -p 'test_ohaudio.py' -v
+      - name: Test minimal TPM2 CSPRNG and command rejection
+        run: python -m unittest discover -s tools -p 'test_tpm2_minimal.py' -v
       - name: Test embedded VM stop ownership and deadlines
         run: python -m unittest discover -s tools -p 'test_vm_stop_lifecycle.py' -v
       - uses: actions/setup-node@v4

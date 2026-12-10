@@ -1,16 +1,28 @@
-﻿diff --git a/backends/tpm/tpm_emulator.c b/backends/tpm/tpm_emulator.c
-index f10b9074fb..d6a409794a 100644
+diff --git a/backends/tpm/tpm_emulator.c b/backends/tpm/tpm_emulator.c
+index f10b907..fa8406f 100644
 --- a/backends/tpm/tpm_emulator.c
 +++ b/backends/tpm/tpm_emulator.c
-@@ -85,8 +85,99 @@ struct TPMEmulator {
+@@ -28,6 +28,7 @@
+ 
+ #include "qemu/osdep.h"
+ #include "qemu/error-report.h"
++#include "qemu/guest-random.h"
+ #include "qemu/module.h"
+ #include "qemu/sockets.h"
+ #include "qemu/lockable.h"
+@@ -85,8 +86,100 @@ struct TPMEmulator {
  
      bool relock_storage;
      VMChangeStateEntry *vmstate;
 +
 +#ifdef __OHOS__
 +    /*
-+     * HarmonyOS: app 杩涚▼鍐呰繍琛?QEMU锛坕n-process锛夋椂锛屼笉鑳戒緷璧?swtpm 澶栭儴杩涚▼锛?+     * 涔熷緢闅惧仛 /dev/tpm0 passthrough銆備负浜嗛伩鍏?鈥?tpmdev emulator 缂?chardev鈥?+     * 鐩存帴瀵艰嚧 QEMU 鎶ラ敊/exit(1) 杩涜€屽穿婧冿紝杩欓噷鎻愪緵涓€涓瀬绠€鍐呯疆鍚庣锛?+     * - 浠呬繚璇佸懡浠よ鍙傛暟鍙敤銆佷笉宕╂簝
-+     * - 杩斿洖鏈€灏忓彲鎺ュ彈鐨?TPM2 鍝嶅簲锛堜笉鎵胯閫氳繃 Windows 11 瀹屾暣 TPM 璁よ瘉锛?+     */
++     * HarmonyOS: when running QEMU in-process inside an app, external swtpm
++     * processes and /dev/tpm0 passthrough are unavailable. Provide a minimal
++     * built-in TPM2 backend so "-tpmdev emulator" without a chardev does not
++     * abort QEMU, returning minimal valid TPM2 responses for supported commands
++     * and TPM2_RC_COMMAND_CODE for unsupported commands.
++     */
 +    bool hmos_builtin;
 +#endif
  };
@@ -42,11 +54,13 @@ index f10b9074fb..d6a409794a 100644
 +}
 +
 +/* TPM2 headers/constants (minimal) */
-+#define TPM2_ST_NO_SESSIONS 0x8001
-+#define TPM2_RC_SUCCESS     0x00000000
-+#define TPM2_CC_SELF_TEST   0x00000143
-+#define TPM2_CC_STARTUP     0x00000144
-+#define TPM2_CC_GET_RANDOM  0x0000017b
++#define TPM2_ST_NO_SESSIONS   0x8001
++#define TPM2_RC_SUCCESS       0x00000000
++#define TPM2_RC_FAILURE       0x00000101
++#define TPM2_RC_COMMAND_CODE  0x00000143
++#define TPM2_CC_SELF_TEST     0x00000143
++#define TPM2_CC_STARTUP       0x00000144
++#define TPM2_CC_GET_RANDOM    0x0000017b
 +
 +static void tpm_hmos_write_resp_hdr(uint8_t *out, uint16_t tag, uint32_t size, uint32_t rc)
 +{
@@ -57,7 +71,6 @@ index f10b9074fb..d6a409794a 100644
 +
 +static void tpm_hmos_handle_tpm2_minimal(TPMBackendCmd *cmd)
 +{
-+    /* 榛樿鍐欎竴涓?鈥滄垚鍔?+ 绌?payload鈥?鐨?TPM2 鍝嶅簲锛岀‘淇濅笉宕╂簝 */
 +    if (!cmd || !cmd->out || cmd->out_len < 10) {
 +        return;
 +    }
@@ -67,22 +80,22 @@ index f10b9074fb..d6a409794a 100644
 +    if (cmd->in && cmd->in_len >= 10) {
 +        tag = tpm_hmos_be16(cmd->in + 0);
 +        cc = tpm_hmos_be32(cmd->in + 6);
-+        /* 鍏煎锛氬鏋滆姹?tag 鏄?sessions锛屼篃鐓ф牱鍥?no-sessions锛堟渶淇濆畧锛?*/
 +        (void)tag;
 +    }
 +
-+    if (cc == TPM2_CC_GET_RANDOM && cmd->in_len >= 12 && cmd->out_len >= 12) {
-+        /* TPM2_GetRandom: req payload 鏄?2 bytes */
++    if (cc == TPM2_CC_GET_RANDOM && cmd->in && cmd->in_len >= 12 && cmd->out_len >= 12) {
++        /* TPM2_GetRandom: req payload is 2 bytes (bytesRequested) */
 +        uint16_t want = tpm_hmos_be16(cmd->in + 10);
-+        uint16_t can = (uint16_t)((cmd->out_len > 12) ? (cmd->out_len - 12) : 0);
++        uint32_t avail = cmd->out_len - 12;
++        uint16_t can = (avail > UINT16_MAX) ? UINT16_MAX : (uint16_t)avail;
 +        uint16_t n = (want < can) ? want : can;
 +
++        if (n > 0 && qemu_guest_getrandom(cmd->out + 12, n, NULL) != 0) {
++            tpm_hmos_write_resp_hdr(cmd->out, TPM2_ST_NO_SESSIONS, 10, TPM2_RC_FAILURE);
++            return;
++        }
 +        tpm_hmos_write_resp_hdr(cmd->out, TPM2_ST_NO_SESSIONS, (uint32_t)(10 + 2 + n), TPM2_RC_SUCCESS);
 +        tpm_hmos_write_be16(cmd->out + 10, n);
-+        for (uint16_t i = 0; i < n; i++) {
-+            /* 绠€鏄撲吉闅忔満锛氫笉鍋氬姞瀵嗗己搴︽壙璇猴紙Known issue 浼氳鏄庯級 */
-+            cmd->out[12 + i] = (uint8_t)((i * 131) ^ 0x5a);
-+        }
 +        return;
 +    }
 +
@@ -91,14 +104,14 @@ index f10b9074fb..d6a409794a 100644
 +        return;
 +    }
 +
-+    tpm_hmos_write_resp_hdr(cmd->out, TPM2_ST_NO_SESSIONS, 10, TPM2_RC_SUCCESS);
++    tpm_hmos_write_resp_hdr(cmd->out, TPM2_ST_NO_SESSIONS, 10, TPM2_RC_COMMAND_CODE);
 +}
 +#endif
 +
  struct tpm_error {
      uint32_t tpm_result;
      const char *string;
-@@ -249,6 +340,13 @@ static void tpm_emulator_handle_request(TPMBackend *tb, TPMBackendCmd *cmd,
+@@ -249,6 +342,13 @@ static void tpm_emulator_handle_request(TPMBackend *tb, TPMBackendCmd *cmd,
  
      trace_tpm_emulator_handle_request();
  
@@ -112,7 +125,7 @@ index f10b9074fb..d6a409794a 100644
      if (tpm_emulator_set_locality(tpm_emu, cmd->locty, errp) < 0 ||
          tpm_emulator_unix_tx_bufs(tpm_emu, cmd->in, cmd->in_len,
                                    cmd->out, cmd->out_len,
-@@ -632,8 +730,17 @@ static int tpm_emulator_handle_device_opts(TPMEmulator *tpm_emu, QemuOpts *opts)
+@@ -632,8 +732,17 @@ static int tpm_emulator_handle_device_opts(TPMEmulator *tpm_emu, QemuOpts *opts)
  
      value = qemu_opt_get(opts, "chardev");
      if (!value) {
@@ -130,7 +143,7 @@ index f10b9074fb..d6a409794a 100644
      }
  
      dev = qemu_chr_find(value);
-@@ -1053,9 +1160,14 @@ static void tpm_emulator_inst_finalize(Object *obj)
+@@ -1053,9 +1162,14 @@ static void tpm_emulator_inst_finalize(Object *obj)
  
      tpm_emulator_shutdown(tpm_emu);
  

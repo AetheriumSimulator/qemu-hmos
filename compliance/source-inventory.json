@@ -40,7 +40,7 @@
       "patches": [
         {
           "path": "patches/qemu/0001-ohos-builtin-minimal-tpm2.patch",
-          "sha256": "0a207f987d843380a6c6163a001ae14942c14a6672996a43de33cacda3bde032"
+          "sha256": "e20bf518ddeced8e16524f59bcb6aab57967e13240d9630d5baa5c7c62336fec"
         },
         {
           "path": "patches/qemu/0002-ohos-ohaudio-audiodev.patch",
