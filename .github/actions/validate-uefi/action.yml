@@ -5,6 +5,7 @@ runs:
   steps:
   - name: Setup build environment
     run: |
+      set -euo pipefail
       echo "=== Setting up UEFI build environment ==="
 
       # 安装必要的工具 (静默更新以避免重复源警告)
@@ -25,11 +26,10 @@ runs:
         wget \
         curl
 
-      # 安装Python依赖 (使用虚拟环境避免PEP 668限制)
+      # 安装Python依赖 (使用虚拟环境避免PEP 668限制，并使用哈希锁定文件)
       python3 -m venv .ci-venv-uefi
       source .ci-venv-uefi/bin/activate
-      pip install --upgrade pip
-      pip install edk2-basetools
+      pip install --require-hashes -r .github/requirements-uefi.txt
 
       echo "✅ Build environment ready"
     shell: bash

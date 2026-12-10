@@ -13,73 +13,48 @@ runs:
       python3 tools/check_ohaudio_dispatch.py
   - name: Download and setup HarmonyOS SDK
     run: |
+      set -euo pipefail
       echo "=== Downloading HarmonyOS SDK ==="
       # 安装必要的工具 (静默更新以避免重复源警告)
       sudo apt-get update --quiet
       sudo apt-get install -y --quiet unzip file cmake ninja-build pkg-config python3-venv
 
-      # 使用HarmonyOS Next官方下载链接
-      SDK_URLS=(
-        "https://repo.huaweicloud.com/harmonyos/os/6.0-Release/ohos-sdk-windows_linux-public.tar.gz"
-        "https://repo.huaweicloud.com/harmonyos/os/5.1.0-Release/ohos-sdk-windows_linux-public.tar.gz"
-        "https://repo.huaweicloud.com/harmonyos/os/5.0.1-Release/ohos-sdk-windows_linux-public.tar.gz"
-      )
+      # Pin the HarmonyOS SDK archive and nested native zip to exact SHA-256 digests.
+      SDK_URL="https://repo.huaweicloud.com/harmonyos/os/6.0-Release/ohos-sdk-windows_linux-public.tar.gz"
+      SDK_SHA256="a315834ac133625efc912bd078f3e2b2550868d04aef1b5aa4f9679c8b3c9d8e"
+      NATIVE_ZIP="native-linux-x64-6.0.0.47-Beta1.zip"
+      NATIVE_ZIP_SHA256="19ffd1a3f0001536f6826a9ef507afd36a1e050cc27ecb85f4e6c284c546c0af"
 
-      for url in "${SDK_URLS[@]}"; do
-        echo "Trying: $url"
-        if curl -L --retry 3 --fail -o harmonyos-sdk.tar.gz "$url"; then
-          printf '%s\n' "$url" > .ci-native-sdk-url
-          echo "✅ SDK downloaded successfully from: $url"
-          break
-        else
-          echo "❌ Failed to download from: $url"
-          rm -f harmonyos-sdk.tar.gz
-        fi
-      done
+      echo "Downloading pinned HarmonyOS SDK: $SDK_URL"
+      curl -L --retry 3 --fail -o harmonyos-sdk.tar.gz "$SDK_URL"
+      printf '%s\n' "$SDK_URL" > .ci-native-sdk-url
 
-      if [ ! -f "harmonyos-sdk.tar.gz" ]; then
-        echo "❌ All SDK download attempts failed"
-        exit 1
-      fi
+      echo "=== Verifying SDK archive SHA-256 ==="
+      printf '%s  harmonyos-sdk.tar.gz\n' "$SDK_SHA256" | sha256sum -c -
 
       echo "=== Extracting SDK ==="
-      # 检查文件类型并相应解压
       echo "File type info:"
       file harmonyos-sdk.tar.gz
-
-      if [[ "$(file harmonyos-sdk.tar.gz)" == *"gzip"* ]]; then
-        echo "Extracting with gzip support..."
-        tar -xzf harmonyos-sdk.tar.gz
-      else
-        echo "Extracting as plain tar..."
-        tar -xf harmonyos-sdk.tar.gz
-      fi
+      tar -xzf harmonyos-sdk.tar.gz
 
       echo "=== Extraction complete ==="
       echo "Directory structure after extraction:"
       ls -la
       echo ""
       echo "Looking for SDK-related directories:"
-      find . -maxdepth 2 -name "*ohos*" -o -name "*harmonyos*" -o -name "*sdk*" -o -name "*native*" -type d
+      find . -maxdepth 2 \( -name "*ohos*" -o -name "*harmonyos*" -o -name "*sdk*" -o -name "*native*" \) -type d || true
 
-      # 检查是否需要解压内部的zip文件
-      if [ -d "linux" ]; then
-        echo "=== Checking for nested zip files ==="
+      # Verify and extract the pinned nested native SDK zip.
+      test -f "linux/$NATIVE_ZIP"
+      echo "=== Verifying nested native SDK SHA-256 ==="
+      printf '%s  linux/%s\n' "$NATIVE_ZIP_SHA256" "$NATIVE_ZIP" | sha256sum -c -
+      echo "=== Extracting native SDK ==="
+      (
         cd linux
-        # 找到native相关的zip文件
-        NATIVE_ZIP=$(ls native-linux-x64-*.zip 2>/dev/null | head -1)
-        if [ -n "$NATIVE_ZIP" ]; then
-          echo "Found native zip: $NATIVE_ZIP"
-          echo "=== Extracting native SDK ==="
-          unzip -q "$NATIVE_ZIP"
-          rm "$NATIVE_ZIP"  # 清理zip文件
-          cd ..
-          echo "✅ Native SDK extracted"
-        else
-          echo "No native zip files found in linux directory"
-          cd ..
-        fi
-      fi
+        unzip -q "$NATIVE_ZIP"
+        rm -f "$NATIVE_ZIP"
+      )
+      echo "✅ Native SDK verified and extracted"
 
       # Locate the NDK native tree. Current HarmonyOS SDKs put the
       # cross-tools under native/llvm/bin (not native/bin).
@@ -131,14 +106,14 @@ runs:
     shell: bash
   - name: Setup Python environment
     run: |
+      set -euo pipefail
       echo "=== Setting up Python environment ==="
       # 创建虚拟环境避免PEP 668限制
       python3 -m venv .ci-venv-so
       source .ci-venv-so/bin/activate
 
-      # 安装必要的Python包
-      pip install --upgrade pip
-      pip install meson ninja
+      # 安装必要的Python包 (使用哈希锁定文件)
+      pip install --require-hashes -r .github/requirements-so.txt
 
       # 验证安装
       meson --version
