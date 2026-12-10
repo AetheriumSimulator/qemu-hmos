@@ -12,7 +12,7 @@ import { VmStore, type VMMetaPersist, type VMStatus, type VMConfigPersist } from
 import { FirmwareManager } from '../utils/FirmwareManager'
 import { KeymapsManager } from '../utils/KeymapsManager'
 import { QemuVMManager, type VMConfig as ManagerVMConfig } from '../managers/QemuVMManager'
-import { StoragePaths } from '../utils/StoragePaths'
+import { StoragePaths, type VmLogExportResult } from '../utils/StoragePaths'
 import promptAction from '@ohos.promptAction'
 import type { CoreDiag } from '../types/qemu'
 import { curves } from '@kit.ArkUI'
@@ -852,20 +852,49 @@ struct Index {
   private async exportLogs(): Promise<void> {
     try {
       const ctx = getContext(this) as common.UIAbilityContext
+      const vmsSnapshot: VMMeta[] = [...this.vms]
       let exportedCount = 0
       const failures: string[] = []
-      
-      // 遍历所有 VM 导出日志
-      for (const vm of this.vms) {
-        const result = await StoragePaths.exportVmLog(ctx, vm.name)
-        if (result.ok && result.path) {
-          exportedCount++
-          hilog.info(0x0000, 'INDEX', '导出日志成功 code=%{public}s: %{public}s -> %{public}s',
-            result.code, vm.name, result.path)
-        } else {
-          failures.push(`${vm.name}: ${result.code} ${result.message}`)
-          hilog.warn(0x0000, 'INDEX', '导出日志失败阶段=%{public}s code=%{public}s vm=%{public}s message=%{public}s',
-            result.stage, result.code, vm.name, result.message)
+
+      if (vmsSnapshot.length > 0) {
+        // 批量导出前先解析并缓存公共目录，避免并发重复探测
+        try {
+          await StoragePaths.getPublicAppDir()
+        } catch (_) {
+          // 交给 exportVmLog 返回标准阶段错误
+        }
+
+        const results: (VmLogExportResult | null)[] = new Array<VmLogExportResult | null>(vmsSnapshot.length).fill(null)
+        const concurrency = Math.min(4, vmsSnapshot.length)
+        let nextIndex = 0
+
+        const worker = async (): Promise<void> => {
+          while (nextIndex < vmsSnapshot.length) {
+            const idx = nextIndex++
+            const vm = vmsSnapshot[idx]
+            results[idx] = await StoragePaths.exportVmLog(ctx, vm.name)
+          }
+        }
+
+        const workers: Promise<void>[] = []
+        for (let i = 0; i < concurrency; i++) {
+          workers.push(worker())
+        }
+        await Promise.all(workers)
+
+        // 按 this.vms 顺序汇总结果，保持 failures 顺序一致
+        for (let i = 0; i < vmsSnapshot.length; i++) {
+          const vm = vmsSnapshot[i]
+          const result = results[i]
+          if (result && result.ok && result.path) {
+            exportedCount++
+            hilog.info(0x0000, 'INDEX', '导出日志成功 code=%{public}s: %{public}s -> %{public}s',
+              result.code, vm.name, result.path)
+          } else if (result) {
+            failures.push(`${vm.name}: ${result.code} ${result.message}`)
+            hilog.warn(0x0000, 'INDEX', '导出日志失败阶段=%{public}s code=%{public}s vm=%{public}s message=%{public}s',
+              result.stage, result.code, vm.name, result.message)
+          }
         }
       }
       
@@ -1211,9 +1240,25 @@ struct Index {
       hilog.info(0x0000, 'INDEX', 'Sheet 已关闭，状态设为 starting')
       const ctx = getContext(this) as common.UIAbilityContext
       
-      // 确保 UEFI 固件存在
+      // 并行准备 UEFI 固件、keymaps（非调试模式）和存储目录（存在 ISO 时）
       hilog.info(0x0000, 'INDEX', '>>> 检查 UEFI 固件 <<<')
-      const firmware = await FirmwareManager.ensureUefi(ctx)
+      let isoPath = vm.config.isoPath
+      const firmwarePromise: Promise<string | null> = FirmwareManager.ensureUefi(ctx)
+      const keymapsPromise: Promise<string | null> = bootMode !== 'debug'
+        ? KeymapsManager.ensureKeymaps(ctx)
+        : Promise.resolve<string | null>(null)
+      const ensureDirsPromise: Promise<Error | null> = isoPath
+        ? StoragePaths.ensureDirectories().then(
+            (): Error | null => null,
+            (e: Error): Error | null => e
+          )
+        : Promise.resolve<Error | null>(null)
+
+      const prepResults = await Promise.all([firmwarePromise, keymapsPromise, ensureDirsPromise])
+      const firmware: string | null = prepResults[0]
+      const preparedKeymapsDir: string | null = prepResults[1]
+      const ensureDirsError: Error | null = prepResults[2]
+
       hilog.info(0x0000, 'INDEX', '固件路径: %{public}s', firmware || '(null)')
       if (!firmware) { 
         hilog.error(0x0000, 'INDEX', '固件不存在，终止启动')
@@ -1224,7 +1269,7 @@ struct Index {
       let qemuDataDir: string | null = null
       let keymapsAvailable = false
       if (bootMode !== 'debug') {
-        qemuDataDir = await KeymapsManager.ensureKeymaps(ctx)
+        qemuDataDir = preparedKeymapsDir
         if (!qemuDataDir) {
           console.warn('QEMU keymaps 初始化失败，VNC可能无法正常工作')
           this.keymapsAvailable = false
@@ -1237,10 +1282,11 @@ struct Index {
       }
       
       // 如果选择了 ISO，将其拷贝到应用沙箱的 isos 目录，避免外部路径不可读
-      let isoPath = vm.config.isoPath
       if (isoPath) {
         try {
-          await StoragePaths.ensureDirectories()
+          if (ensureDirsError) {
+            throw ensureDirsError
+          }
           const safeName = vm.name.replace(/[^\w.-]/g, '_')
           const targetIsoDir = StoragePaths.ISOS_DIR
           const targetIso = `${targetIsoDir}/${safeName}.iso`

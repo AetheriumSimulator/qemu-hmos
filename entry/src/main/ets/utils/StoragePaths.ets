@@ -105,6 +105,45 @@ export class StoragePaths {
   // 兼容旧路径
   static readonly BASE_PATH = StoragePaths.INTERNAL_BASE
   static readonly SHARED_DIR = StoragePaths.SHARED_VM_DISKS
+
+  // 内存缓存与进行中任务去重状态
+  private static directoriesEnsured: boolean = false
+  private static ensureDirectoriesInflight: Promise<void> | null = null
+  private static cachedPublicAppDir: string | null = null
+  private static cachedPublicAppDirByContext: Map<string, string> = new Map<string, string>()
+  private static inflightPublicAppDirByKey: Map<string, Promise<string>> = new Map<string, Promise<string>>()
+  private static verifiedPublicLogsDir: string | null = null
+  private static inflightEnsureLogsDir: Promise<VmLogExportResult | null> | null = null
+
+  private static invalidatePublicAppDirCache(): void {
+    StoragePaths.cachedPublicAppDir = null
+    StoragePaths.verifiedPublicLogsDir = null
+    StoragePaths.cachedPublicAppDirByContext.clear()
+  }
+
+  /**
+   * 并发探测候选路径，但严格按原始优先级顺序返回第一个可访问路径
+   */
+  private static async findFirstAccessiblePath(candidates: string[]): Promise<string | null> {
+    const checks: Promise<boolean>[] = candidates.map(async (path: string): Promise<boolean> => {
+      if (!path) {
+        return false
+      }
+      try {
+        await fs.access(path)
+        return true
+      } catch (_) {
+        return false
+      }
+    })
+    const results: boolean[] = await Promise.all(checks)
+    for (let i = 0; i < candidates.length; i++) {
+      if (results[i]) {
+        return candidates[i]
+      }
+    }
+    return null
+  }
   
   /**
    * 从 Context 获取实际的 filesDir（推荐使用）
@@ -159,31 +198,58 @@ export class StoragePaths {
    * 确保所有必要的目录存在
    */
   static async ensureDirectories(): Promise<void> {
-    // 内部目录
-    const internalDirs = [
-      StoragePaths.VMS_DIR,
-      StoragePaths.ISOS_DIR,
-      StoragePaths.FIRMWARE_DIR,
-      StoragePaths.LOGS_DIR
-    ]
-    
-    // 共享目录（文件管理可见）
-    const sharedDirs = [
-      StoragePaths.SHARED_BASE,
-      StoragePaths.SHARED_VM_DISKS,
-      StoragePaths.SHARED_ONEDRIVE
-    ]
-    
-    const allDirs = [...internalDirs, ...sharedDirs]
-    
-    for (const dir of allDirs) {
+    if (StoragePaths.directoriesEnsured) {
+      return
+    }
+    if (StoragePaths.ensureDirectoriesInflight !== null) {
+      return StoragePaths.ensureDirectoriesInflight
+    }
+
+    const createOne = async (dir: string): Promise<boolean> => {
       try {
         await fs.mkdir(dir)
         hilog.info(0x0000, 'STORAGE', '创建目录: %{public}s', dir)
+        return true
       } catch (e) {
+        const err = e as Error
+        if (StoragePaths.isPermissionError(err) || StoragePaths.isMissingError(err)) {
+          hilog.warn(0x0000, 'STORAGE', '创建目录失败: %{public}s (%{public}s)', dir, err.message)
+          return false
+        }
         // 目录可能已存在，忽略错误
+        return true
       }
     }
+
+    const task: Promise<void> = (async (): Promise<void> => {
+      // 第一阶段：并行创建 4 个内部目录和 SHARED_BASE
+      const phase1Dirs: string[] = [
+        StoragePaths.VMS_DIR,
+        StoragePaths.ISOS_DIR,
+        StoragePaths.FIRMWARE_DIR,
+        StoragePaths.LOGS_DIR,
+        StoragePaths.SHARED_BASE
+      ]
+      const phase1Results: boolean[] = await Promise.all(phase1Dirs.map(createOne))
+
+      // 第二阶段：并行创建依赖 SHARED_BASE 的子目录
+      const phase2Dirs: string[] = [
+        StoragePaths.SHARED_VM_DISKS,
+        StoragePaths.SHARED_ONEDRIVE
+      ]
+      const phase2Results: boolean[] = await Promise.all(phase2Dirs.map(createOne))
+
+      const allOk: boolean = phase1Results.every((ok: boolean): boolean => ok) &&
+        phase2Results.every((ok: boolean): boolean => ok)
+      if (allOk) {
+        StoragePaths.directoriesEnsured = true
+      }
+    })().finally((): void => {
+      StoragePaths.ensureDirectoriesInflight = null
+    })
+
+    StoragePaths.ensureDirectoriesInflight = task
+    return task
   }
   
   /**
@@ -270,51 +336,91 @@ export class StoragePaths {
    * 需要先调用 requestMediaPermissions 获取权限
    */
   static async getPublicAppDir(context?: common.UIAbilityContext): Promise<string> {
+    let contextKey = ''
     try {
-      // 尝试获取外部 Downloads 目录
-      let downloadsDir: string | null = null
+      contextKey = context ? context.getApplicationContext().filesDir : ''
+    } catch (e) {
+      const details = StoragePaths.errorDetails(e as Error)
+      hilog.error(0x0000, 'STORAGE', '获取公开目录失败: %{public}s', details.message)
+      throw new Error(`${details.code}: ${details.message}`)
+    }
+
+    if (!contextKey && StoragePaths.cachedPublicAppDir !== null) {
+      return StoragePaths.cachedPublicAppDir
+    }
+    if (contextKey) {
+      const cached = StoragePaths.cachedPublicAppDirByContext.get(contextKey)
+      if (cached !== undefined) {
+        return cached
+      }
+    }
+
+    const inflight = StoragePaths.inflightPublicAppDirByKey.get(contextKey)
+    if (inflight !== undefined) {
+      return inflight
+    }
+
+    const task: Promise<string> = StoragePaths.resolvePublicAppDir(contextKey)
+      .then((appDir: string): string => {
+        StoragePaths.inflightPublicAppDirByKey.delete(contextKey)
+        if (contextKey) {
+          StoragePaths.cachedPublicAppDirByContext.set(contextKey, appDir)
+        } else {
+          StoragePaths.cachedPublicAppDir = appDir
+        }
+        return appDir
+      })
+      .catch((e: Error): never => {
+        StoragePaths.inflightPublicAppDirByKey.delete(contextKey)
+        throw e
+      })
+
+    StoragePaths.inflightPublicAppDirByKey.set(contextKey, task)
+    return task
+  }
+
+  private static async resolvePublicAppDir(contextFilesDir: string): Promise<string> {
+    try {
+      // 尝试获取外部 Downloads 目录（并发探测，按原优先级顺序选择）
       const candidates: string[] = [
         // 通过 context 推测出来的 Download 目录
-        context ? context.getApplicationContext().filesDir.replace('/files', '/Download') : '',
+        contextFilesDir ? contextFilesDir.replace('/files', '/Download') : '',
         '/storage/Users/currentUser/Download',
         '/storage/media/100/local/files/Download',
         '/data/storage/el2/base/files/Download'
       ]
 
-      for (const path of candidates) {
-        if (!path) continue
-        try {
-          await fs.access(path)
-          downloadsDir = path
-          hilog.info(0x0000, 'STORAGE', '找到 Download 目录: %{public}s', path)
-          break
-        } catch (_) {
-          // 不存在或无权限，继续尝试下一个
-        }
+      let downloadsDir: string | null = await StoragePaths.findFirstAccessiblePath(candidates)
+      let downloadsDirVerified = false
+      if (downloadsDir) {
+        downloadsDirVerified = true
+        hilog.info(0x0000, 'STORAGE', '找到 Download 目录: %{public}s', downloadsDir)
       }
-      
+
       // 如果无法获取外部目录，使用沙箱内目录
       if (!downloadsDir) {
         downloadsDir = `${StoragePaths.INTERNAL_BASE}/public`
         hilog.info(0x0000, 'STORAGE', '使用沙箱内公开目录: %{public}s', downloadsDir)
       }
-      
+
       const appDir = `${downloadsDir}/${BUNDLE_NAME}`
-      
+
       // 确保目录存在
       try {
         await fs.access(appDir)
       } catch (_) {
-        // 先确保父目录存在
-        try {
-          await fs.access(downloadsDir)
-        } catch (_) {
-          await fs.mkdir(downloadsDir)
+        // 先确保父目录存在（外部候选已通过 access 验证，无需重复检查）
+        if (!downloadsDirVerified) {
+          try {
+            await fs.access(downloadsDir)
+          } catch (_) {
+            await fs.mkdir(downloadsDir)
+          }
         }
         await fs.mkdir(appDir)
         hilog.info(0x0000, 'STORAGE', '创建公开应用目录: %{public}s', appDir)
       }
-      
+
       return appDir
     } catch (e) {
       const details = StoragePaths.errorDetails(e as Error)
@@ -335,39 +441,45 @@ export class StoragePaths {
    */
   private static async verifyPublicStructure(appDir: string): Promise<boolean> {
     try {
-      // 检查版本文件
-      const versionFile = `${appDir}/${StoragePaths.VERSION_FILE}`
-      try {
-        const file = await fs.open(versionFile, fs.OpenMode.READ_ONLY)
-        const buf = new ArrayBuffer(64)
-        const readLen = await fs.read(file.fd, buf)
-        await fs.close(file)
-        const version = String.fromCharCode(...new Uint8Array(buf.slice(0, readLen)))
-        if (version.trim() !== StoragePaths.STRUCTURE_VERSION) {
-          hilog.info(0x0000, 'STORAGE', '目录版本不匹配: %{public}s vs %{public}s', version.trim(), StoragePaths.STRUCTURE_VERSION)
-          return false
-        }
-      } catch (_) {
-        // 版本文件不存在
-        return false
-      }
-      
-      // 检查所有期望的子目录是否存在且是目录
-      for (const sub of StoragePaths.EXPECTED_PUBLIC_STRUCTURE) {
-        const subPath = `${appDir}/${sub}`
+      // 并行读取版本文件并 stat 所有期望的子目录
+      const versionCheck: Promise<boolean> = (async (): Promise<boolean> => {
+        const versionFile = `${appDir}/${StoragePaths.VERSION_FILE}`
         try {
-          const stat = await fs.stat(subPath)
-          if (!stat.isDirectory()) {
-            hilog.info(0x0000, 'STORAGE', '%{public}s 不是目录', subPath)
+          const file = await fs.open(versionFile, fs.OpenMode.READ_ONLY)
+          const buf = new ArrayBuffer(64)
+          const readLen = await fs.read(file.fd, buf)
+          await fs.close(file)
+          const version = String.fromCharCode(...new Uint8Array(buf.slice(0, readLen)))
+          if (version.trim() !== StoragePaths.STRUCTURE_VERSION) {
+            hilog.info(0x0000, 'STORAGE', '目录版本不匹配: %{public}s vs %{public}s', version.trim(), StoragePaths.STRUCTURE_VERSION)
             return false
           }
+          return true
         } catch (_) {
-          hilog.info(0x0000, 'STORAGE', '子目录不存在: %{public}s', subPath)
+          // 版本文件不存在
           return false
         }
-      }
-      
-      return true
+      })()
+
+      const subDirChecks: Promise<boolean>[] = StoragePaths.EXPECTED_PUBLIC_STRUCTURE.map(
+        async (sub: string): Promise<boolean> => {
+          const subPath = `${appDir}/${sub}`
+          try {
+            const stat = await fs.stat(subPath)
+            if (!stat.isDirectory()) {
+              hilog.info(0x0000, 'STORAGE', '%{public}s 不是目录', subPath)
+              return false
+            }
+            return true
+          } catch (_) {
+            hilog.info(0x0000, 'STORAGE', '子目录不存在: %{public}s', subPath)
+            return false
+          }
+        }
+      )
+
+      const results: boolean[] = await Promise.all([versionCheck, ...subDirChecks])
+      return results.every((ok: boolean): boolean => ok)
     } catch (e) {
       hilog.error(0x0000, 'STORAGE', '验证目录结构失败: %{public}s', (e as Error).message)
       return false
@@ -427,25 +539,15 @@ export class StoragePaths {
         if (hasPermission) {
           // 公共 Download 目录路径
           // 鸿蒙系统的公共下载目录
-          const possibleDownloadPaths = [
+          const possibleDownloadPaths: string[] = [
             '/storage/Users/currentUser/Download',
             '/data/storage/el2/base/files/Download',
             '/storage/media/100/local/files/Download'
           ]
-          
-          let downloadBase: string | null = null
-          for (const path of possibleDownloadPaths) {
-            try {
-              await fs.access(path)
-              downloadBase = path
-              hilog.info(0x0000, 'STORAGE', '找到 Download 目录: %{public}s', path)
-              break
-            } catch (_) {
-              hilog.info(0x0000, 'STORAGE', 'Download 目录不存在: %{public}s', path)
-            }
-          }
-          
+
+          const downloadBase: string | null = await StoragePaths.findFirstAccessiblePath(possibleDownloadPaths)
           if (downloadBase) {
+            hilog.info(0x0000, 'STORAGE', '找到 Download 目录: %{public}s', downloadBase)
             appDir = `${downloadBase}/${BUNDLE_NAME}`
             usePublicDownload = true
             hilog.info(0x0000, 'STORAGE', '使用公共 Download 目录: %{public}s', appDir)
@@ -483,6 +585,10 @@ export class StoragePaths {
           dirExists = false
         } else {
           hilog.info(0x0000, 'STORAGE', '目录结构验证通过: %{public}s', appDir)
+          if (usePublicDownload) {
+            StoragePaths.cachedPublicAppDir = appDir
+            StoragePaths.verifiedPublicLogsDir = `${appDir}/logs`
+          }
           return
         }
       }
@@ -496,8 +602,8 @@ export class StoragePaths {
         return
       }
       
-      // 创建子目录
-      for (const sub of StoragePaths.EXPECTED_PUBLIC_STRUCTURE) {
+      // 并行创建所有子目录，再写入版本文件
+      await Promise.all(StoragePaths.EXPECTED_PUBLIC_STRUCTURE.map(async (sub: string): Promise<void> => {
         const subPath = `${appDir}/${sub}`
         try {
           await fs.mkdir(subPath)
@@ -505,10 +611,14 @@ export class StoragePaths {
         } catch (e) {
           hilog.error(0x0000, 'STORAGE', '创建子目录失败: %{public}s, 错误: %{public}s', subPath, (e as Error).message)
         }
-      }
+      }))
       
       // 写入版本文件
       await StoragePaths.writeVersionFile(appDir)
+      if (usePublicDownload) {
+        StoragePaths.cachedPublicAppDir = appDir
+        StoragePaths.verifiedPublicLogsDir = `${appDir}/logs`
+      }
       
       hilog.info(0x0000, 'STORAGE', '========== 公共目录初始化完成 ==========')
       hilog.info(0x0000, 'STORAGE', '路径: %{public}s', appDir)
@@ -550,6 +660,86 @@ export class StoragePaths {
     }
   }
 
+  private static isAlreadyExistsError(error: Error): boolean {
+    const details = StoragePaths.errorDetails(error)
+    const value = `${details.code} ${details.message}`.toLowerCase()
+    return value.includes('eexist') || value.includes('13900015') ||
+      value.includes('file exists') || value.includes('already exists') ||
+      value.includes('已存在')
+  }
+
+  private static async ensurePublicLogsDir(appDir: string): Promise<VmLogExportResult | null> {
+    const logsDir = `${appDir}/logs`
+    if (StoragePaths.verifiedPublicLogsDir === logsDir) {
+      return null
+    }
+    if (StoragePaths.inflightEnsureLogsDir !== null) {
+      return StoragePaths.inflightEnsureLogsDir
+    }
+    const task: Promise<VmLogExportResult | null> = (async (): Promise<VmLogExportResult | null> => {
+      try {
+        await fs.access(logsDir)
+        StoragePaths.verifiedPublicLogsDir = logsDir
+        return null
+      } catch (e) {
+        if (!StoragePaths.isMissingError(e as Error)) {
+          const details = StoragePaths.errorDetails(e as Error)
+          const stage: VmLogExportStage = StoragePaths.isPermissionError(e as Error) ? 'target_permission' : 'target_directory'
+          const message = stage === 'target_permission'
+            ? '无法访问导出目录，请检查存储权限'
+            : '无法访问导出目录，请检查目录状态'
+          hilog.error(0x0000, 'STORAGE', '导出阶段=%{public}s code=%{public}s detail=%{public}s',
+            stage, `VM_LOG_${stage.toUpperCase()}`, details.message)
+          return StoragePaths.exportFailure(stage, message)
+        }
+        try {
+          await fs.mkdir(logsDir)
+          StoragePaths.verifiedPublicLogsDir = logsDir
+          return null
+        } catch (mkdirError) {
+          if (StoragePaths.isAlreadyExistsError(mkdirError as Error)) {
+            StoragePaths.verifiedPublicLogsDir = logsDir
+            return null
+          }
+          const stage: VmLogExportStage = StoragePaths.isPermissionError(mkdirError as Error) ? 'target_permission' : 'target_directory'
+          const message = stage === 'target_permission'
+            ? '无法创建导出目录，请授予存储权限'
+            : '无法创建导出目录，请检查存储空间和目录状态'
+          const details = StoragePaths.errorDetails(mkdirError as Error)
+          hilog.error(0x0000, 'STORAGE', '导出阶段=%{public}s code=%{public}s detail=%{public}s',
+            stage, `VM_LOG_${stage.toUpperCase()}`, details.message)
+          return StoragePaths.exportFailure(stage, message)
+        }
+      }
+    })().finally((): void => {
+      StoragePaths.inflightEnsureLogsDir = null
+    })
+    StoragePaths.inflightEnsureLogsDir = task
+    return task
+  }
+
+  private static async resolveExportTargetDir(): Promise<string | VmLogExportResult> {
+    let appDir: string
+    try {
+      appDir = await StoragePaths.getPublicAppDir()
+    } catch (e) {
+      const stage: VmLogExportStage = StoragePaths.isPermissionError(e as Error) ? 'target_permission' : 'target_directory'
+      const message = stage === 'target_permission'
+        ? '无法写入导出目录，请授予存储权限'
+        : '无法准备导出目录，请检查存储空间和目录状态'
+      const details = StoragePaths.errorDetails(e as Error)
+      hilog.error(0x0000, 'STORAGE', '导出阶段=%{public}s code=%{public}s detail=%{public}s',
+        stage, `VM_LOG_${stage.toUpperCase()}`, details.message)
+      return StoragePaths.exportFailure(stage, message)
+    }
+
+    const logsDirFailure = await StoragePaths.ensurePublicLogsDir(appDir)
+    if (logsDirFailure !== null) {
+      return logsDirFailure
+    }
+    return `${appDir}/logs`
+  }
+
   /**
    * 导出指定 VM 的 qemu.log 到公共 Download/com.cloudshin.aetherengine/日志 目录
    * 返回带稳定阶段码的结果，供 UI 显示可操作的错误信息。
@@ -569,57 +759,48 @@ export class StoragePaths {
       return StoragePaths.exportFailure(stage, message)
     }
 
-    let appDir: string
-    try {
-      appDir = await StoragePaths.getPublicAppDir()
-    } catch (e) {
-      const stage: VmLogExportStage = StoragePaths.isPermissionError(e as Error) ? 'target_permission' : 'target_directory'
-      const message = stage === 'target_permission'
-        ? '无法写入导出目录，请授予存储权限'
-        : '无法准备导出目录，请检查存储空间和目录状态'
-      const details = StoragePaths.errorDetails(e as Error)
-      hilog.error(0x0000, 'STORAGE', '导出阶段=%{public}s code=%{public}s detail=%{public}s',
-        stage, `VM_LOG_${stage.toUpperCase()}`, details.message)
-      return StoragePaths.exportFailure(stage, message)
-    }
-
-    const logsDir = `${appDir}/logs`
-    try {
-      await fs.access(logsDir)
-    } catch (e) {
-      if (!StoragePaths.isMissingError(e as Error)) {
-        const details = StoragePaths.errorDetails(e as Error)
-        const stage: VmLogExportStage = StoragePaths.isPermissionError(e as Error) ? 'target_permission' : 'target_directory'
-        const message = stage === 'target_permission'
-          ? '无法访问导出目录，请检查存储权限'
-          : '无法访问导出目录，请检查目录状态'
-        hilog.error(0x0000, 'STORAGE', '导出阶段=%{public}s code=%{public}s detail=%{public}s',
-          stage, `VM_LOG_${stage.toUpperCase()}`, details.message)
-        return StoragePaths.exportFailure(stage, message)
+    let usedCachedDir: boolean = StoragePaths.cachedPublicAppDir !== null
+    let targetLogsDirOrError: string | VmLogExportResult = await StoragePaths.resolveExportTargetDir()
+    if (typeof targetLogsDirOrError !== 'string') {
+      if (!usedCachedDir) {
+        return targetLogsDirOrError
       }
-      try {
-        await fs.mkdir(logsDir)
-      } catch (mkdirError) {
-        const stage: VmLogExportStage = StoragePaths.isPermissionError(mkdirError as Error) ? 'target_permission' : 'target_directory'
-        const message = stage === 'target_permission'
-          ? '无法创建导出目录，请授予存储权限'
-          : '无法创建导出目录，请检查存储空间和目录状态'
-        const details = StoragePaths.errorDetails(mkdirError as Error)
-        hilog.error(0x0000, 'STORAGE', '导出阶段=%{public}s code=%{public}s detail=%{public}s',
-          stage, `VM_LOG_${stage.toUpperCase()}`, details.message)
-        return StoragePaths.exportFailure(stage, message)
+      // 缓存目录失效或不可访问，清除缓存并重新探测
+      StoragePaths.invalidatePublicAppDirCache()
+      usedCachedDir = false
+      targetLogsDirOrError = await StoragePaths.resolveExportTargetDir()
+      if (typeof targetLogsDirOrError !== 'string') {
+        return targetLogsDirOrError
       }
     }
 
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-')
     const safeName = vmName.replace(/[^\w.-]/g, '_')
-    const dst = `${logsDir}/${safeName}-${timestamp}.log`
+    let dst = `${targetLogsDirOrError}/${safeName}-${timestamp}.log`
     try {
       await fs.copyFile(src, dst)
     } catch (e) {
-      const details = StoragePaths.errorDetails(e as Error)
-      hilog.error(0x0000, 'STORAGE', '导出阶段=copy_failed code=VM_LOG_COPY_FAILED detail=%{public}s', details.message)
-      return StoragePaths.exportFailure('copy_failed', '复制日志失败，请重试或检查存储空间')
+      const copyErr = e as Error
+      if (usedCachedDir && (StoragePaths.isMissingError(copyErr) || StoragePaths.isPermissionError(copyErr))) {
+        // 缓存的目标目录被删除或权限变更：失效缓存、重新探测并重试一次
+        StoragePaths.invalidatePublicAppDirCache()
+        const reprobedDirOrError: string | VmLogExportResult = await StoragePaths.resolveExportTargetDir()
+        if (typeof reprobedDirOrError !== 'string') {
+          return reprobedDirOrError
+        }
+        dst = `${reprobedDirOrError}/${safeName}-${timestamp}.log`
+        try {
+          await fs.copyFile(src, dst)
+        } catch (retryErr) {
+          const details = StoragePaths.errorDetails(retryErr as Error)
+          hilog.error(0x0000, 'STORAGE', '导出阶段=copy_failed code=VM_LOG_COPY_FAILED detail=%{public}s', details.message)
+          return StoragePaths.exportFailure('copy_failed', '复制日志失败，请重试或检查存储空间')
+        }
+      } else {
+        const details = StoragePaths.errorDetails(copyErr)
+        hilog.error(0x0000, 'STORAGE', '导出阶段=copy_failed code=VM_LOG_COPY_FAILED detail=%{public}s', details.message)
+        return StoragePaths.exportFailure('copy_failed', '复制日志失败，请重试或检查存储空间')
+      }
     }
 
     hilog.info(0x0000, 'STORAGE', '导出阶段=success code=VM_LOG_SUCCESS path=%{public}s', dst)
