@@ -75,8 +75,11 @@ static bool permission = true, revoke_on_generate, callback_on_start, callback_o
 static bool revoke_on_stop;
 /* 1 = interruption, 2 = error; both may arrive while Stop/Release completes. */
 static int fault_on_stop, fault_on_release;
+static int permission_checks;
 static bool OH_AT_CheckSelfPermission(const char *name) {
- assert(!strcmp(name,"ohos.permission.MICROPHONE")); return qatomic_read(&permission);
+ assert(!strcmp(name,"ohos.permission.MICROPHONE"));
+ __atomic_fetch_add(&permission_checks, 1, __ATOMIC_SEQ_CST);
+ return qatomic_read(&permission);
 }
 static int result(void) { return ++calls==fail_at ? -17 : 0; }
 static int OH_AudioStreamBuilder_Create(OH_AudioStreamBuilder **b,int t) {
@@ -205,15 +208,26 @@ int main(void) {
  aether_enable_in(&in.hw,false);assert(!in.capturer);assert_erased(&in);
  assert(qemu_hmos_get_microphone_status()==AETHER_MIC_ARMED);
  aether_enable_in(&in.hw,true);assert_capture(&in);
- // Buffered PCM cannot leak after revoke, even before a JS permission poll.
+ // Steady-state capture callbacks and guest reads perform zero AccessToken IPCs.
+ int checks_before=qatomic_read(&permission_checks);
+ for(int i=0;i<1000;i++) {
+  callback_pcm(in.capturer);
+  assert(guest_read(&in,dst,sizeof(dst))==sizeof(dst));
+  assert(dst[0]==7);
+ }
+ assert(qatomic_read(&permission_checks)==checks_before);
+ // Buffered PCM cannot leak after control-boundary revocation refresh.
  callback_pcm(in.capturer);permission=false;
+ assert(qemu_hmos_get_microphone_status()==AETHER_MIC_BLOCKED && !in.capturer);
  assert(guest_read(&in,dst,sizeof(dst))==0);assert_erased(&in);
- assert(!in.capturer && qemu_hmos_get_microphone_status()==AETHER_MIC_BLOCKED);
  permission=true; assert(guest_read(&in,dst,sizeof(dst))==0);
  assert(!in.capturer); assert(qemu_hmos_set_microphone_enabled(true));assert_capture(&in);
- // The platform callback also rejects revoked samples; status tears down safely.
- permission=false;callback_pcm(in.capturer);assert(!in.enabled);assert_erased(&in);
+ // After control-boundary revocation, a late callback rejects samples and erases.
+ permission=false;
  assert(qemu_hmos_get_microphone_status()==AETHER_MIC_BLOCKED && !in.capturer);
+ unsigned char pcm[16]; memset(pcm,7,sizeof(pcm));
+ aether_capturer_on_read(NULL,&in,pcm,sizeof(pcm));
+ assert(!in.enabled);assert_erased(&in);
  permission=true; assert(qemu_hmos_set_microphone_enabled(true));assert_capture(&in);
  // Errors and interruptions never auto resume merely because OS access persists.
  in.capturer->cb.OH_AudioCapturer_OnInterruptEvent(in.capturer,&in,0,1);

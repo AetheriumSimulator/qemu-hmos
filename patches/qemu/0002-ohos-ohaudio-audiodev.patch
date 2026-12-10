@@ -3,7 +3,7 @@ new file mode 100644
 index 0000000..33a42b1
 --- /dev/null
 +++ b/audio/aether_soundkit_hmos.c
-@@ -0,0 +1,600 @@
+@@ -0,0 +1,593 @@
 +/*
 + * QEMU audio backend for HarmonyOS (OHAudio / AudioKit)
 + *
@@ -127,17 +127,28 @@ index 0000000..33a42b1
 +static pthread_mutex_t aether_input_lock = PTHREAD_MUTEX_INITIALIZER;
 +static AetherVoiceIn *aether_inputs;
 +static bool aether_mic_allowed;
++static bool aether_mic_permitted;
 +static int aether_mic_fault;
 +enum {
 +    AETHER_MIC_DISABLED, AETHER_MIC_ARMED, AETHER_MIC_CAPTURING,
 +    AETHER_MIC_BLOCKED, AETHER_MIC_ERROR
 +};
 +
-+static bool aether_microphone_permitted(void)
++static bool aether_refresh_permission(void)
++{
++    bool permitted = OH_AT_CheckSelfPermission("ohos.permission.MICROPHONE");
++    qatomic_set(&aether_mic_permitted, permitted);
++    if (!permitted && !qatomic_read(&aether_mic_fault)) {
++        qatomic_set(&aether_mic_fault, AETHER_MIC_BLOCKED);
++    }
++    return permitted;
++}
++
++static bool aether_mic_gate_open(void)
 +{
 +    return qatomic_read(&aether_mic_allowed) &&
-+           !qatomic_read(&aether_mic_fault) &&
-+           OH_AT_CheckSelfPermission("ohos.permission.MICROPHONE");
++           qatomic_read(&aether_mic_permitted) &&
++           !qatomic_read(&aether_mic_fault);
 +}
 +
 +static void aether_clear_input(AetherVoiceIn *ai)
@@ -187,18 +198,10 @@ index 0000000..33a42b1
 +        return 0;
 +    }
 +
-+    /* Query the platform outside the ring lock. Recheck local policy inside it. */
-+    bool permission = OH_AT_CheckSelfPermission("ohos.permission.MICROPHONE");
 +    qemu_mutex_lock(&ai->mutex);
-+    if (ai->enabled && permission && qatomic_read(&aether_mic_allowed) &&
-+        !qatomic_read(&aether_mic_fault)) {
++    if (ai->enabled && aether_mic_gate_open()) {
 +        (void)aether_ring_write_overwrite(&ai->rb, audioData, (size_t)audioDataSize);
 +    } else {
-+        /* A final callback during Stop still reports revocation to a paused
-+         * handoff. Closing the gate must not hide a permission failure. */
-+        if (!permission && !qatomic_read(&aether_mic_fault)) {
-+            qatomic_set(&aether_mic_fault, AETHER_MIC_BLOCKED);
-+        }
 +        ai->enabled = false;
 +        aether_clear_input(ai);
 +    }
@@ -394,11 +397,7 @@ index 0000000..33a42b1
 +/* Caller owns input_lock. No capture builder exists without explicit consent. */
 +static void aether_reconcile_input(AetherVoiceIn *ai)
 +{
-+    if (!ai->requested || !aether_microphone_permitted()) {
-+        if (qatomic_read(&aether_mic_allowed) && !aether_microphone_permitted() &&
-+            !qatomic_read(&aether_mic_fault)) {
-+            qatomic_set(&aether_mic_fault, AETHER_MIC_BLOCKED);
-+        }
++    if (!ai->requested || !aether_mic_gate_open()) {
 +        aether_stop_input(ai);
 +        return;
 +    }
@@ -410,8 +409,7 @@ index 0000000..33a42b1
 +        return;
 +    }
 +    /* Recheck after creation; authorization may have changed during IPC. */
-+    if (!aether_microphone_permitted()) {
-+        qatomic_set(&aether_mic_fault, AETHER_MIC_BLOCKED);
++    if (!aether_refresh_permission() || !aether_mic_gate_open()) {
 +        aether_stop_input(ai);
 +        return;
 +    }
@@ -422,8 +420,9 @@ index 0000000..33a42b1
 +        aether_stop_input(ai);
 +        return;
 +    }
++    (void)aether_refresh_permission();
 +    qemu_mutex_lock(&ai->mutex);
-+    bool started = aether_microphone_permitted();
++    bool started = aether_mic_gate_open();
 +    ai->enabled = started;
 +    qemu_mutex_unlock(&ai->mutex);
 +    if (!started) {
@@ -442,34 +441,31 @@ index 0000000..33a42b1
 +    if (!enable) {
 +        qatomic_set(&aether_mic_allowed, false);
 +    }
++    bool permitted = aether_refresh_permission();
 +    pthread_mutex_lock(&aether_input_lock);
 +    if (enable) {
-+        qatomic_set(&aether_mic_fault, 0);
++        qatomic_set(&aether_mic_fault, permitted ? 0 : AETHER_MIC_BLOCKED);
 +    }
-+    bool permitted = OH_AT_CheckSelfPermission("ohos.permission.MICROPHONE");
 +    qatomic_set(&aether_mic_allowed, enable && permitted);
-+    if (!permitted && !qatomic_read(&aether_mic_fault)) {
-+        qatomic_set(&aether_mic_fault, AETHER_MIC_BLOCKED);
-+    }
 +    for (AetherVoiceIn *ai = aether_inputs; ai; ai = ai->next) {
 +        aether_reconcile_input(ai);
 +    }
-+    int accepted = qatomic_read(&aether_mic_allowed) && !qatomic_read(&aether_mic_fault);
++    int accepted = aether_mic_gate_open();
 +    pthread_mutex_unlock(&aether_input_lock);
++    if (!enable) {
++        (void)aether_refresh_permission();
++    }
 +    return !enable || accepted;
 +}
 +
 +__attribute__((visibility("default")))
 +int qemu_hmos_get_microphone_status(void)
 +{
-+    pthread_mutex_lock(&aether_input_lock);
-+    bool capturing = false;
 +    /* Check even while paused: disabled is a safe handoff result only while
 +     * permission remains granted and no callback has latched a fault. */
-+    if (!OH_AT_CheckSelfPermission("ohos.permission.MICROPHONE") &&
-+        !qatomic_read(&aether_mic_fault)) {
-+        qatomic_set(&aether_mic_fault, AETHER_MIC_BLOCKED);
-+    }
++    (void)aether_refresh_permission();
++    pthread_mutex_lock(&aether_input_lock);
++    bool capturing = false;
 +    for (AetherVoiceIn *ai = aether_inputs; ai; ai = ai->next) {
 +        aether_reconcile_input(ai);
 +        qemu_mutex_lock(&ai->mutex);
@@ -537,17 +533,14 @@ index 0000000..33a42b1
 +    if (!buf || size == 0) {
 +        return 0;
 +    }
-+    pthread_mutex_lock(&aether_input_lock);
-+    aether_reconcile_input(ai);
 +    qemu_mutex_lock(&ai->mutex);
 +    size_t got = 0;
-+    if (ai->enabled && aether_microphone_permitted()) {
++    if (ai->enabled && aether_mic_gate_open()) {
 +        got = aether_ring_read(&ai->rb, buf, size);
 +    } else {
 +        aether_clear_input(ai);
 +    }
 +    qemu_mutex_unlock(&ai->mutex);
-+    pthread_mutex_unlock(&aether_input_lock);
 +    return got;
 +}
 +
